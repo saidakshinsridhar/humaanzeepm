@@ -1,0 +1,21 @@
+name: Supabase Free Keepalive
+
+on:
+  schedule:
+    # Run every 3 days at 00:00 UTC so Supabase Free never auto-pauses (7-day inactivity limit)
+    - cron: "0 0 */3 * *"
+  workflow_dispatch:
+
+jobs:
+  ping-health:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Ping /api/health
+        run: |
+          if [ -z "${{ secrets.PM_HEALTH_URL }}" ]; then
+            echo "PM_HEALTH_URL secret is not configured; skipping ping."
+            exit 0
+          fi
+          curl --fail --silent --show-error --max-time 15 "${{ secrets.PM_HEALTH_URL }}"
+          echo ""
+          echo "Keepalive ping succeeded."

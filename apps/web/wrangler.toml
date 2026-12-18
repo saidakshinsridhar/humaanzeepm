@@ -1,0 +1,4 @@
+name = "humanzee-pm"
+compatibility_date = "2025-05-01"
+compatibility_flags = ["nodejs_compat"]
+pages_build_output_dir = "dist"

@@ -1,0 +1,349 @@
+import { and, asc, desc, eq, gt, sql } from 'drizzle-orm';
+import type {
+  AtomicCreateIssueParams,
+  CommentRepo,
+  CreateProjectInput,
+  CreateWorkspaceInput,
+  HealthPort,
+  Issue,
+  IssueComment,
+  IssueRepo,
+  Priority,
+  Project,
+  ProjectRepo,
+  Role,
+  State,
+  StateCategory,
+  UpdateIssueInput,
+  Workspace,
+  WorkspaceMember,
+  WorkspaceRepo,
+} from '@humanzee/core';
+import type { DrizzleDb } from '../db/client.js';
+import {
+  issueComments,
+  issues,
+  projects,
+  states,
+  workspaceMembers,
+  workspaces,
+} from '../db/schema.js';
+
+function mapIssueRow(row: typeof issues.$inferSelect): Issue {
+  return {
+    id: row.id,
+    project_id: row.project_id,
+    workspace_id: row.workspace_id,
+    seq_id: row.seq_id,
+    title: row.title,
+    description_md: row.description_md,
+    state_id: row.state_id,
+    priority: row.priority as Priority,
+    assignee_id: row.assignee_id,
+    position: row.position,
+    due_date: row.due_date,
+    labels: row.labels ?? [],
+    git_branch: row.git_branch,
+    pr_url: row.pr_url,
+    version: row.version,
+    created_by: row.created_by,
+    created_at: row.created_at,
+    updated_at: row.updated_at,
+  };
+}
+
+export class DrizzleWorkspaceRepo implements WorkspaceRepo {
+  constructor(private readonly db: DrizzleDb) {}
+
+  async listForUser(userId: string): Promise<Workspace[]> {
+    const rows = await this.db
+      .select({ workspace: workspaces })
+      .from(workspaces)
+      .innerJoin(
+        workspaceMembers,
+        eq(workspaceMembers.workspace_id, workspaces.id)
+      )
+      .where(eq(workspaceMembers.user_id, userId))
+      .orderBy(asc(workspaces.created_at));
+    return rows.map((r) => r.workspace);
+  }
+
+  async getById(workspaceId: string): Promise<Workspace | null> {
+    const [row] = await this.db
+      .select()
+      .from(workspaces)
+      .where(eq(workspaces.id, workspaceId))
+      .limit(1);
+    return row ?? null;
+  }
+
+  async getMemberRole(workspaceId: string, userId: string): Promise<Role | null> {
+    const [row] = await this.db
+      .select({ role: workspaceMembers.role })
+      .from(workspaceMembers)
+      .where(
+        and(
+          eq(workspaceMembers.workspace_id, workspaceId),
+          eq(workspaceMembers.user_id, userId)
+        )
+      )
+      .limit(1);
+    return (row?.role as Role | undefined) ?? null;
+  }
+
+  async listMembers(workspaceId: string): Promise<WorkspaceMember[]> {
+    const rows = await this.db
+      .select()
+      .from(workspaceMembers)
+      .where(eq(workspaceMembers.workspace_id, workspaceId))
+      .orderBy(asc(workspaceMembers.created_at));
+    return rows.map((r) => ({
+      workspace_id: r.workspace_id,
+      user_id: r.user_id,
+      role: r.role as Role,
+      created_at: r.created_at,
+    }));
+  }
+
+  async createWithOwner(
+    input: CreateWorkspaceInput,
+    ownerId: string
+  ): Promise<Workspace> {
+    return this.db.transaction(async (tx) => {
+      const [ws] = await tx
+        .insert(workspaces)
+        .values({ name: input.name, slug: input.slug })
+        .returning();
+      if (!ws) throw new Error('Failed to insert workspace');
+
+      await tx.insert(workspaceMembers).values({
+        workspace_id: ws.id,
+        user_id: ownerId,
+        role: 'owner',
+      });
+      return ws;
+    });
+  }
+}
+
+export class DrizzleProjectRepo implements ProjectRepo {
+  constructor(private readonly db: DrizzleDb) {}
+
+  async listByWorkspace(workspaceId: string): Promise<Project[]> {
+    return this.db
+      .select()
+      .from(projects)
+      .where(eq(projects.workspace_id, workspaceId))
+      .orderBy(asc(projects.created_at));
+  }
+
+  async getById(projectId: string): Promise<Project | null> {
+    const [row] = await this.db
+      .select()
+      .from(projects)
+      .where(eq(projects.id, projectId))
+      .limit(1);
+    return row ?? null;
+  }
+
+  async createWithStates(
+    input: CreateProjectInput,
+    stateSpecs: Array<Omit<State, 'id' | 'project_id'>>
+  ): Promise<{ project: Project; states: State[] }> {
+    return this.db.transaction(async (tx) => {
+      const [project] = await tx
+        .insert(projects)
+        .values({
+          workspace_id: input.workspace_id,
+          key: input.key,
+          name: input.name,
+        })
+        .returning();
+      if (!project) throw new Error('Failed to insert project');
+
+      const insertedStates = await tx
+        .insert(states)
+        .values(
+          stateSpecs.map((s) => ({
+            project_id: project.id,
+            name: s.name,
+            category: s.category,
+            color: s.color,
+            position: s.position,
+          }))
+        )
+        .returning();
+
+      return {
+        project,
+        states: insertedStates.map((s) => ({
+          ...s,
+          category: s.category as StateCategory,
+        })),
+      };
+    });
+  }
+
+  async listStates(projectId: string): Promise<State[]> {
+    const rows = await this.db
+      .select()
+      .from(states)
+      .where(eq(states.project_id, projectId))
+      .orderBy(asc(states.position));
+    return rows.map((s) => ({
+      ...s,
+      category: s.category as StateCategory,
+    }));
+  }
+}
+
+export class DrizzleIssueRepo implements IssueRepo {
+  constructor(private readonly db: DrizzleDb) {}
+
+  async listByProject(projectId: string, updatedSince?: string): Promise<Issue[]> {
+    const condition = updatedSince
+      ? and(eq(issues.project_id, projectId), gt(issues.updated_at, updatedSince))
+      : eq(issues.project_id, projectId);
+
+    const rows = await this.db
+      .select()
+      .from(issues)
+      .where(condition)
+      .orderBy(asc(issues.position), asc(issues.seq_id));
+    return rows.map(mapIssueRow);
+  }
+
+  async getById(issueId: string): Promise<Issue | null> {
+    const [row] = await this.db
+      .select()
+      .from(issues)
+      .where(eq(issues.id, issueId))
+      .limit(1);
+    return row ? mapIssueRow(row) : null;
+  }
+
+  async getLastPositionInState(
+    projectId: string,
+    stateId: string
+  ): Promise<string | null> {
+    const [row] = await this.db
+      .select({ position: issues.position })
+      .from(issues)
+      .where(and(eq(issues.project_id, projectId), eq(issues.state_id, stateId)))
+      .orderBy(desc(issues.position))
+      .limit(1);
+    return row?.position ?? null;
+  }
+
+  async createAtomic(params: AtomicCreateIssueParams): Promise<Issue> {
+    // Calls Postgres create_issue_atomic() for collision-free seq_id allocation
+    const result = await this.db.execute(sql`
+      SELECT * FROM create_issue_atomic(
+        ${params.project_id}::uuid,
+        ${params.title}::text,
+        ${params.state_id}::uuid,
+        ${params.position}::text,
+        ${params.created_by}::uuid,
+        ${params.description_md ?? ''}::text,
+        ${params.priority ?? 'none'}::text,
+        ${params.assignee_id ?? null}::uuid
+      )
+    `);
+
+    const rawRow = result[0] as unknown as typeof issues.$inferSelect | undefined;
+    if (!rawRow) {
+      throw new Error('create_issue_atomic returned no row');
+    }
+
+    // Apply optional fields (due_date, labels, git_branch, pr_url) in the same flow if provided
+    const hasExtra =
+      params.due_date !== null ||
+      (params.labels && params.labels.length > 0) ||
+      params.git_branch !== null ||
+      params.pr_url !== null;
+
+    if (!hasExtra) {
+      return mapIssueRow(rawRow);
+    }
+
+    const [patched] = await this.db
+      .update(issues)
+      .set({
+        due_date: params.due_date ?? null,
+        labels: params.labels ?? [],
+        git_branch: params.git_branch ?? null,
+        pr_url: params.pr_url ?? null,
+      })
+      .where(eq(issues.id, rawRow.id))
+      .returning();
+
+    return mapIssueRow(patched ?? rawRow);
+  }
+
+  async updateOptimistic(
+    issueId: string,
+    input: UpdateIssueInput
+  ): Promise<Issue | null> {
+    const { expectedVersion, ...fields } = input;
+    const setValues: Partial<typeof issues.$inferInsert> = {};
+
+    if (fields.title !== undefined) setValues.title = fields.title;
+    if (fields.description_md !== undefined)
+      setValues.description_md = fields.description_md;
+    if (fields.state_id !== undefined) setValues.state_id = fields.state_id;
+    if (fields.priority !== undefined) setValues.priority = fields.priority;
+    if (fields.assignee_id !== undefined) setValues.assignee_id = fields.assignee_id;
+    if (fields.position !== undefined) setValues.position = fields.position;
+    if (fields.due_date !== undefined) setValues.due_date = fields.due_date;
+    if (fields.labels !== undefined) setValues.labels = fields.labels;
+    if (fields.git_branch !== undefined) setValues.git_branch = fields.git_branch;
+    if (fields.pr_url !== undefined) setValues.pr_url = fields.pr_url;
+
+    // Trigger trg_issues_bump automatically bumps version and updated_at on UPDATE
+    const [updated] = await this.db
+      .update(issues)
+      .set(setValues)
+      .where(and(eq(issues.id, issueId), eq(issues.version, expectedVersion)))
+      .returning();
+
+    return updated ? mapIssueRow(updated) : null;
+  }
+}
+
+export class DrizzleCommentRepo implements CommentRepo {
+  constructor(private readonly db: DrizzleDb) {}
+
+  async listByIssue(issueId: string): Promise<IssueComment[]> {
+    return this.db
+      .select()
+      .from(issueComments)
+      .where(eq(issueComments.issue_id, issueId))
+      .orderBy(asc(issueComments.created_at));
+  }
+
+  async create(
+    issueId: string,
+    authorId: string,
+    bodyMd: string
+  ): Promise<IssueComment> {
+    const [created] = await this.db
+      .insert(issueComments)
+      .values({
+        issue_id: issueId,
+        author_id: authorId,
+        body_md: bodyMd,
+      })
+      .returning();
+    if (!created) throw new Error('Failed to create comment');
+    return created;
+  }
+}
+
+export class DrizzleHealthPort implements HealthPort {
+  constructor(private readonly db: DrizzleDb) {}
+
+  async ping(): Promise<boolean> {
+    await this.db.execute(sql`SELECT 1`);
+    return true;
+  }
+}
