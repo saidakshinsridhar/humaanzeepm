@@ -17,5 +17,17 @@ export default defineConfig({
   build: {
     outDir: 'dist',
     emptyOutDir: true,
+    rollupOptions: {
+      output: {
+        manualChunks: {
+          react: ['react', 'react-dom'],
+          tanstack: ['@tanstack/react-query', '@tanstack/react-table'],
+          dnd: ['@dnd-kit/core', '@dnd-kit/sortable', '@dnd-kit/utilities'],
+          editor: ['@tiptap/react', '@tiptap/starter-kit', '@tiptap/extension-placeholder'],
+          markdown: ['react-markdown', 'rehype-sanitize', 'remark-gfm'],
+          supabase: ['@supabase/supabase-js'],
+        },
+      },
+    },
   },
 });
