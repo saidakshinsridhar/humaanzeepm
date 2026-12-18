@@ -3,7 +3,7 @@ import { Github, Lock, Mail, Sparkles } from 'lucide-react';
 import { supabaseClient } from '../lib/supabase';
 
 export function AuthScreen() {
-  const [mode, setMode] = useState<'magic' | 'password'>('magic');
+  const [mode, setMode] = useState<'magic' | 'password' | 'signup'>('password');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [loading, setLoading] = useState(false);
@@ -29,11 +29,27 @@ export function AuthScreen() {
     }
   };
 
-  const handlePasswordSignIn = async (e: React.FormEvent) => {
+  const handlePasswordSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setLoading(true);
     setError(null);
     setMessage(null);
+
+    if (mode === 'signup') {
+      const { data, error: err } = await supabaseClient!.auth.signUp({
+        email: email.trim(),
+        password,
+        options: { emailRedirectTo: window.location.origin },
+      });
+      setLoading(false);
+      if (err) {
+        setError(err.message);
+      } else if (!data.session) {
+        setMessage('Account created. Check your email to confirm before signing in.');
+      }
+      return;
+    }
+
     const { error: err } = await supabaseClient!.auth.signInWithPassword({
       email: email.trim(),
       password,
@@ -63,7 +79,7 @@ export function AuthScreen() {
           <div>
             <h1 className="text-lg font-semibold text-zinc-100">Humanzee PM</h1>
             <p className="text-xs text-zinc-400">
-              Sign in to Dots & Humanzee Labs workspace
+              Sign in to your workspace
             </p>
           </div>
         </div>
@@ -82,7 +98,24 @@ export function AuthScreen() {
         <div className="flex rounded-lg border border-zinc-800 bg-zinc-950 p-1 text-xs">
           <button
             type="button"
-            onClick={() => setMode('magic')}
+            onClick={() => {
+              setMode('password');
+              setError(null);
+              setMessage(null);
+            }}
+            className={`flex-1 rounded-md py-1.5 font-medium ${
+              mode === 'password' ? 'bg-zinc-800 text-zinc-100' : 'text-zinc-400'
+            }`}
+          >
+            Password
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setMode('magic');
+              setError(null);
+              setMessage(null);
+            }}
             className={`flex-1 rounded-md py-1.5 font-medium ${
               mode === 'magic' ? 'bg-zinc-800 text-zinc-100' : 'text-zinc-400'
             }`}
@@ -91,17 +124,21 @@ export function AuthScreen() {
           </button>
           <button
             type="button"
-            onClick={() => setMode('password')}
+            onClick={() => {
+              setMode('signup');
+              setError(null);
+              setMessage(null);
+            }}
             className={`flex-1 rounded-md py-1.5 font-medium ${
-              mode === 'password' ? 'bg-zinc-800 text-zinc-100' : 'text-zinc-400'
+              mode === 'signup' ? 'bg-zinc-800 text-zinc-100' : 'text-zinc-400'
             }`}
           >
-            Password
+            Sign Up
           </button>
         </div>
 
         <form
-          onSubmit={mode === 'magic' ? handleMagicLink : handlePasswordSignIn}
+          onSubmit={mode === 'magic' ? handleMagicLink : handlePasswordSubmit}
           className="space-y-3"
         >
           <div>
@@ -114,14 +151,14 @@ export function AuthScreen() {
                 type="email"
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
-                placeholder="dakshin@humanzee.dev"
+                placeholder="you@company.com"
                 required
                 className="w-full rounded-lg border border-zinc-800 bg-zinc-950 pl-9 pr-3 py-2 text-sm text-zinc-100 focus:border-indigo-500 focus:outline-none"
               />
             </div>
           </div>
 
-          {mode === 'password' && (
+          {mode !== 'magic' && (
             <div>
               <label className="block text-xs font-medium text-zinc-400 mb-1">
                 Password
@@ -132,6 +169,7 @@ export function AuthScreen() {
                   type="password"
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
+                  minLength={6}
                   required
                   className="w-full rounded-lg border border-zinc-800 bg-zinc-950 pl-9 pr-3 py-2 text-sm text-zinc-100 focus:border-indigo-500 focus:outline-none"
                 />
@@ -149,6 +187,8 @@ export function AuthScreen() {
               ? 'Please wait...'
               : mode === 'magic'
               ? 'Send Magic Link'
+              : mode === 'signup'
+              ? 'Create Account'
               : 'Sign In'}
           </button>
         </form>

@@ -13,7 +13,6 @@ import {
   DrizzleProjectRepo,
   DrizzleWorkspaceRepo,
   SupabaseAuthAdapter,
-  createDemoBundle,
   createDrizzleDb,
 } from '@humanzee/adapters-supabase';
 
@@ -25,7 +24,7 @@ export interface ServerEnv {
 }
 
 export interface AppContainer {
-  mode: 'demo' | 'supabase';
+  mode: 'supabase';
   auth: AuthPort;
   health: HealthPort;
   workspaceService: WorkspaceService;
@@ -35,47 +34,19 @@ export interface AppContainer {
   close?: () => Promise<void>;
 }
 
-let cachedDemoBundle: ReturnType<typeof createDemoBundle> | null = null;
-
-export function getDemoContainer(): AppContainer {
-  if (!cachedDemoBundle) {
-    cachedDemoBundle = createDemoBundle();
-  }
-  const bundle = cachedDemoBundle;
-  return {
-    mode: 'demo',
-    auth: bundle.auth,
-    health: bundle.health,
-    workspaceService: new WorkspaceService(bundle.workspaceRepo),
-    projectService: new ProjectService(bundle.projectRepo, bundle.workspaceRepo),
-    issueService: new IssueService(
-      bundle.issueRepo,
-      bundle.projectRepo,
-      bundle.workspaceRepo,
-      bundle.commentRepo,
-      bundle.realtime
-    ),
-    realtime: bundle.realtime,
-  };
-}
-
 export function createContainer(env: ServerEnv = {}): AppContainer {
-  const wantsSupabase =
-    env.PM_ADAPTER === 'supabase' &&
-    Boolean(env.DATABASE_URL) &&
-    Boolean(env.SUPABASE_URL) &&
-    Boolean(env.SUPABASE_ANON_KEY);
-
-  if (!wantsSupabase) {
-    return getDemoContainer();
+  if (!env.DATABASE_URL || !env.SUPABASE_URL || !env.SUPABASE_ANON_KEY) {
+    throw new Error(
+      'Missing required environment variables: DATABASE_URL, SUPABASE_URL, SUPABASE_ANON_KEY'
+    );
   }
 
-  const { db, close } = createDrizzleDb(env.DATABASE_URL!);
+  const { db, close } = createDrizzleDb(env.DATABASE_URL);
   const workspaceRepo = new DrizzleWorkspaceRepo(db);
   const projectRepo = new DrizzleProjectRepo(db);
   const issueRepo = new DrizzleIssueRepo(db);
   const commentRepo = new DrizzleCommentRepo(db);
-  const auth = new SupabaseAuthAdapter(env.SUPABASE_URL!, env.SUPABASE_ANON_KEY!);
+  const auth = new SupabaseAuthAdapter(env.SUPABASE_URL, env.SUPABASE_ANON_KEY);
   const health = new DrizzleHealthPort(db);
 
   return {

@@ -22,25 +22,16 @@ export class ApiError extends Error {
   }
 }
 
-let activeDemoToken = 'demo-dakshin';
-
-export function setDemoToken(token: string) {
-  activeDemoToken = token;
-}
-
-export function getDemoToken(): string {
-  return activeDemoToken;
-}
-
 async function getAuthHeaders(): Promise<Record<string, string>> {
-  if (supabaseClient) {
-    const { data } = await supabaseClient.auth.getSession();
-    const token = data.session?.access_token;
-    if (token) {
-      return { Authorization: `Bearer ${token}` };
-    }
+  if (!supabaseClient) {
+    throw new Error('Supabase client is not configured');
   }
-  return { Authorization: `Bearer ${activeDemoToken}` };
+  const { data } = await supabaseClient.auth.getSession();
+  const token = data.session?.access_token;
+  if (!token) {
+    return {};
+  }
+  return { Authorization: `Bearer ${token}` };
 }
 
 async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> {
@@ -69,8 +60,13 @@ async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> {
 }
 
 export const api = {
-  getMe: () => apiFetch<{ user: AuthUser; adapter: 'demo' | 'supabase' }>('/api/me'),
+  getMe: () => apiFetch<{ user: AuthUser; adapter: 'supabase' }>('/api/me'),
   listWorkspaces: () => apiFetch<{ workspaces: Workspace[] }>('/api/workspaces'),
+  createWorkspace: (body: { name: string; slug: string }) =>
+    apiFetch<{ workspace: Workspace }>('/api/workspaces', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
   listMembers: (wsId: string) =>
     apiFetch<{ members: WorkspaceMember[] }>(`/api/workspaces/${wsId}/members`),
   listProjects: (wsId: string) =>

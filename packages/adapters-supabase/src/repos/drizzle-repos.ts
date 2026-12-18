@@ -92,17 +92,41 @@ export class DrizzleWorkspaceRepo implements WorkspaceRepo {
   }
 
   async listMembers(workspaceId: string): Promise<WorkspaceMember[]> {
-    const rows = await this.db
-      .select()
-      .from(workspaceMembers)
-      .where(eq(workspaceMembers.workspace_id, workspaceId))
-      .orderBy(asc(workspaceMembers.created_at));
-    return rows.map((r) => ({
-      workspace_id: r.workspace_id,
-      user_id: r.user_id,
-      role: r.role as Role,
-      created_at: r.created_at,
-    }));
+    try {
+      const rows = await this.db.execute(sql`
+        SELECT
+          wm.workspace_id,
+          wm.user_id,
+          wm.role,
+          wm.created_at,
+          u.email,
+          COALESCE(u.raw_user_meta_data->>'full_name', split_part(u.email, '@', 1)) AS display_name
+        FROM workspace_members wm
+        LEFT JOIN auth.users u ON u.id = wm.user_id
+        WHERE wm.workspace_id = ${workspaceId}::uuid
+        ORDER BY wm.created_at ASC
+      `);
+      return rows.map((r) => ({
+        workspace_id: String(r.workspace_id),
+        user_id: String(r.user_id),
+        role: String(r.role) as Role,
+        email: r.email ? String(r.email) : undefined,
+        display_name: r.display_name ? String(r.display_name) : undefined,
+        created_at: new Date(r.created_at as string).toISOString(),
+      }));
+    } catch {
+      const rows = await this.db
+        .select()
+        .from(workspaceMembers)
+        .where(eq(workspaceMembers.workspace_id, workspaceId))
+        .orderBy(asc(workspaceMembers.created_at));
+      return rows.map((r) => ({
+        workspace_id: r.workspace_id,
+        user_id: r.user_id,
+        role: r.role as Role,
+        created_at: r.created_at,
+      }));
+    }
   }
 
   async createWithOwner(
@@ -314,11 +338,35 @@ export class DrizzleCommentRepo implements CommentRepo {
   constructor(private readonly db: DrizzleDb) {}
 
   async listByIssue(issueId: string): Promise<IssueComment[]> {
-    return this.db
-      .select()
-      .from(issueComments)
-      .where(eq(issueComments.issue_id, issueId))
-      .orderBy(asc(issueComments.created_at));
+    try {
+      const rows = await this.db.execute(sql`
+        SELECT
+          c.id,
+          c.issue_id,
+          c.author_id,
+          c.body_md,
+          c.created_at,
+          COALESCE(u.raw_user_meta_data->>'full_name', split_part(u.email, '@', 1)) AS author_name
+        FROM issue_comments c
+        LEFT JOIN auth.users u ON u.id = c.author_id
+        WHERE c.issue_id = ${issueId}::uuid
+        ORDER BY c.created_at ASC
+      `);
+      return rows.map((r) => ({
+        id: String(r.id),
+        issue_id: String(r.issue_id),
+        author_id: String(r.author_id),
+        author_name: r.author_name ? String(r.author_name) : undefined,
+        body_md: String(r.body_md),
+        created_at: new Date(r.created_at as string).toISOString(),
+      }));
+    } catch {
+      return this.db
+        .select()
+        .from(issueComments)
+        .where(eq(issueComments.issue_id, issueId))
+        .orderBy(asc(issueComments.created_at));
+    }
   }
 
   async create(

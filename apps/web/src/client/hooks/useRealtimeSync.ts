@@ -6,7 +6,7 @@ import { supabaseClient } from '../lib/supabase';
 
 const TAB_HIDDEN_DISCONNECT_MS = 60_000;
 
-export type RealtimeStatus = 'connected' | 'paused' | 'demo';
+export type RealtimeStatus = 'connecting' | 'connected' | 'paused';
 
 /**
  * Enforces PRD Realtime Guardrails:
@@ -18,13 +18,12 @@ export function useRealtimeSync(projectId: string | null) {
   const queryClient = useQueryClient();
   const lastSyncRef = useRef<string>(new Date().toISOString());
   const hideTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const [status, setStatus] = useState<RealtimeStatus>(
-    supabaseClient ? 'connected' : 'demo'
-  );
+  const [status, setStatus] = useState<RealtimeStatus>('connecting');
 
   useEffect(() => {
-    if (!projectId) return;
+    if (!projectId || !supabaseClient) return;
     lastSyncRef.current = new Date().toISOString();
+    setStatus('connecting');
 
     const mergeDeltaIssues = (incoming: Issue[]) => {
       if (incoming.length === 0) return;
@@ -56,11 +55,7 @@ export function useRealtimeSync(projectId: string | null) {
       null;
 
     const subscribe = () => {
-      if (!supabaseClient) {
-        setStatus('demo');
-        return;
-      }
-      if (activeChannel) return;
+      if (!supabaseClient || activeChannel) return;
 
       activeChannel = supabaseClient
         .channel(`project:${projectId}`)
@@ -79,8 +74,8 @@ export function useRealtimeSync(projectId: string | null) {
             }
           }
         )
-        .subscribe((state) => {
-          if (state === 'SUBSCRIBED') {
+        .subscribe((subState) => {
+          if (subState === 'SUBSCRIBED') {
             setStatus('connected');
             void runDeltaSync();
           }
@@ -107,7 +102,7 @@ export function useRealtimeSync(projectId: string | null) {
           clearTimeout(hideTimerRef.current);
           hideTimerRef.current = null;
         }
-        if (!activeChannel && supabaseClient) {
+        if (!activeChannel) {
           subscribe();
         }
         void runDeltaSync();

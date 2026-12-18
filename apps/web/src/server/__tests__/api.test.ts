@@ -1,16 +1,36 @@
 import { describe, expect, it } from 'vitest';
+import { IssueService, ProjectService, WorkspaceService } from '@humanzee/core';
+import { createDemoBundle } from '@humanzee/adapters-supabase';
 import { createApiApp } from '../app.js';
-import { createContainer } from '../container.js';
+
+function createTestApp() {
+  const bundle = createDemoBundle();
+  return createApiApp(() => ({
+    mode: 'supabase',
+    auth: bundle.auth,
+    health: bundle.health,
+    workspaceService: new WorkspaceService(bundle.workspaceRepo),
+    projectService: new ProjectService(bundle.projectRepo, bundle.workspaceRepo),
+    issueService: new IssueService(
+      bundle.issueRepo,
+      bundle.projectRepo,
+      bundle.workspaceRepo,
+      bundle.commentRepo,
+      bundle.realtime
+    ),
+    realtime: bundle.realtime,
+  }));
+}
 
 describe('Hono API MVP endpoints', () => {
-  const app = createApiApp(() => createContainer({ PM_ADAPTER: 'demo' }));
+  const app = createTestApp();
 
   it('GET /api/health returns ok: true', async () => {
     const res = await app.request('/api/health');
     expect(res.status).toBe(200);
     const body = (await res.json()) as { ok: boolean; adapter: string };
     expect(body.ok).toBe(true);
-    expect(body.adapter).toBe('demo');
+    expect(body.adapter).toBe('supabase');
   });
 
   it('creates an issue atomically, enforces expectedVersion 409 conflict, and supports updated_since', async () => {
