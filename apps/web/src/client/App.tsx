@@ -1,10 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { FormEvent, ReactNode } from 'react';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQuery, useQueryClient, useMutation } from '@tanstack/react-query';
 import {
+  canEditIssueForAssignee,
   comparePositions,
   computePositionBetween,
   formatIssueKey,
+  isExecRole,
   type Issue,
   type Priority,
   type Project,
@@ -12,10 +14,12 @@ import {
   type State,
   type WorkspaceMember,
 } from '@humanzee/core';
-import { MarkdownRenderer } from './components/MarkdownRenderer';
 import { AuthScreen } from './components/AuthScreen';
+import { HumanzeeMark, HumanzeeWordmarkBanner } from './components/HumanzeeLogo';
+import { MarkdownRenderer } from './components/MarkdownRenderer';
 import {
   useCreateIssueMutation,
+  useDeleteIssueMutation,
   useUpdateIssueMutation,
   useWorkspaceIssues,
 } from './hooks/useProjectData';
@@ -53,6 +57,7 @@ const paths = {
     'M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2m11-14a4 4 0 1 1-8 0 4 4 0 0 1 8 0Zm9 14v-2a4 4 0 0 0-3-3.9M17 3a4 4 0 0 1 0 8',
   circle: 'M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0Z',
   clock: 'M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0ZM12 6v6l4 2',
+  trash: 'M3 6h18M8 6V4h8v2m-9 0 1 14h8l1-14',
 } as const;
 
 function Icon({
@@ -82,6 +87,7 @@ function Icon({
   );
 }
 
+// Keep status color-coded indicators intact as requested
 const STATUSES = [
   { id: 'Backlog', color: '#626862', soft: '#ebece8', lane: 'bg-[#f6f6f3]' },
   { id: 'Todo', color: '#426990', soft: '#e7eef6', lane: 'bg-[#f3f6f9]' },
@@ -111,40 +117,40 @@ const PROJECT_THEME: Record<
 > = {
   DOTS: {
     icon: 'grid',
-    style: 'bg-[#e9edff] text-[#3855c8]',
+    style: 'bg-[#111111] text-[#F5E600]',
     desc: 'Core product design, engineering, and growth for Dots.',
   },
   HDEV: {
     icon: 'bolt',
-    style: 'bg-[#efe8ff] text-[#6841b0]',
+    style: 'bg-[#fef49c] text-[#111111]',
     desc: 'Experiments and product engineering at Humanzee Labs.',
   },
   OPS: {
     icon: 'box',
-    style: 'bg-[#dff6ee] text-[#186d55]',
-    desc: 'Internal systems and day-to-day operations.',
+    style: 'bg-[#111111] text-[#F5E600]',
+    desc: 'Internal systems and day-to-day operations (Exec only).',
   },
   LGL: {
     icon: 'shield',
-    style: 'bg-[#fff0df] text-[#925422]',
-    desc: 'Policies, agreements, and compliance.',
+    style: 'bg-[#27272a] text-[#F5E600]',
+    desc: 'Policies, agreements, and compliance (Exec only).',
   },
 };
 
 const AVATAR_COLORS = [
-  'bg-[#dfe5ff] text-[#3548a4]',
-  'bg-[#f5def1] text-[#843569]',
-  'bg-[#d6f2ec] text-[#186a59]',
-  'bg-[#fce8d5] text-[#86491f]',
+  'bg-[#111111] text-[#F5E600]',
+  'bg-[#fef387] text-[#111111] ring-1 ring-black/15',
+  'bg-[#27272a] text-white',
+  'bg-[#f5e600] text-[#111111]',
 ];
 
 const LABEL_STYLES: Record<string, string> = {
-  Design: 'bg-[#f0e8fb] text-[#674194]',
-  Engineering: 'bg-[#e8eeff] text-[#3455ab]',
+  Design: 'bg-[#fef49c] text-[#111111]',
+  Engineering: 'bg-[#111111] text-[#F5E600]',
   Product: 'bg-[#e2f4ee] text-[#216950]',
   Bug: 'bg-[#fce8ec] text-[#9a354d]',
-  Docs: 'bg-[#e9edf3] text-[#4b5a72]',
-  Growth: 'bg-[#f9e9f4] text-[#863e70]',
+  Docs: 'bg-[#ecebe2] text-[#27272a]',
+  Growth: 'bg-[#f4f1cf] text-[#111111]',
 };
 
 const dateOffset = (offset = 0) => {
@@ -161,12 +167,13 @@ const shortDate = (value: string) =>
     day: 'numeric',
   });
 
+// Humanzee Labs Black & Yellow button / input styling
 const control =
-  'inline-flex min-h-11 items-center justify-center gap-2 rounded-lg px-3 font-semibold text-sm';
-const neutral = `${control} border border-[#e2e4dc] bg-white text-[#484d44] hover:bg-[#f5f6f1]`;
-const primary = `${control} bg-[#315843] px-4 text-white shadow-[0_2px_3px_#21382a22] hover:bg-[#234332] disabled:bg-[#66786c]`;
+  'inline-flex min-h-11 items-center justify-center gap-2 rounded-lg px-3 font-semibold text-sm transition-colors';
+const neutral = `${control} border border-[#dfddd1] bg-white text-[#27272a] hover:bg-[#f4f3ec]`;
+const primary = `${control} bg-[#111111] px-4 text-[#F5E600] shadow-sm hover:bg-[#242424] disabled:bg-zinc-400 disabled:text-zinc-100`;
 const inputClass =
-  'min-h-11 min-w-0 w-full rounded-lg border border-[#dfe2d9] bg-white px-3 text-sm text-[#232820]';
+  'min-h-11 min-w-0 w-full rounded-lg border border-[#dedcd2] bg-white px-3 text-sm text-[#18181b]';
 
 function getMemberDisplay(member: WorkspaceMember): string {
   return member.display_name ?? member.email ?? member.user_id.slice(0, 8);
@@ -194,7 +201,7 @@ function Avatar({
     return (
       <span
         title="Unassigned"
-        className="grid size-7 shrink-0 place-items-center rounded-full border border-dashed border-[#aeb8cb] text-[#62718a]"
+        className="grid size-7 shrink-0 place-items-center rounded-full border border-dashed border-zinc-400 text-zinc-500"
       >
         <Icon name="user" size={14} />
         <span className="sr-only">Unassigned</span>
@@ -220,7 +227,7 @@ function LabelPill({ value }: { value: string }) {
   return (
     <span
       className={`max-w-full truncate rounded-md px-2 py-1 text-xs font-bold leading-none ${
-        LABEL_STYLES[value] ?? 'bg-[#edf0f6] text-[#475570]'
+        LABEL_STYLES[value] ?? 'bg-[#efeee6] text-[#27272a]'
       }`}
     >
       {value}
@@ -264,7 +271,7 @@ function StatusMark({ status }: { status: (typeof STATUSES)[number] }) {
 
 function Field({ label, children }: { label: string; children: ReactNode }) {
   return (
-    <label className="grid min-w-0 gap-1.5 text-sm font-semibold text-[#454c42]">
+    <label className="grid min-w-0 gap-1.5 text-sm font-semibold text-[#27272a]">
       {label}
       {children}
     </label>
@@ -277,6 +284,7 @@ function IssueCard({
   statusName,
   assignee,
   assigneeIdx,
+  draggableEnabled,
   open,
   start,
   end,
@@ -287,6 +295,7 @@ function IssueCard({
   statusName: StatusName;
   assignee?: WorkspaceMember;
   assigneeIdx: number;
+  draggableEnabled: boolean;
   open: () => void;
   start: () => void;
   end: () => void;
@@ -299,8 +308,12 @@ function IssueCard({
 
   return (
     <article
-      draggable
+      draggable={draggableEnabled}
       onDragStart={(e) => {
+        if (!draggableEnabled) {
+          e.preventDefault();
+          return;
+        }
         e.dataTransfer.setData('text/plain', issue.id);
         e.dataTransfer.effectAllowed = 'move';
         start();
@@ -312,17 +325,17 @@ function IssueCard({
         e.stopPropagation();
         drop();
       }}
-      className="relative min-w-0 rounded-[10px] border border-black/[.08] bg-white p-3 shadow-[0_1px_2px_#222b1b0b] hover:border-[#9aafa0] focus-within:ring-2 focus-within:ring-[#315843]"
+      className="relative min-w-0 rounded-[10px] border border-black/[.08] bg-white p-3 shadow-[0_1px_2px_rgba(0,0,0,0.04)] hover:border-[#111111]/50 focus-within:ring-2 focus-within:ring-[#111111]"
     >
       <div className="flex flex-wrap items-center justify-between gap-1">
-        <span className="text-xs font-semibold tracking-[.035em] text-[#62675e]">
+        <span className="text-xs font-semibold tracking-[.035em] text-zinc-500">
           {issueKey}
         </span>
         <PriorityBadge value={issue.priority} />
       </div>
       <button
         onClick={open}
-        className="mt-0.5 flex min-h-11 w-full items-center rounded text-left text-sm leading-[1.35] font-semibold text-[#252921] after:absolute after:inset-0 after:rounded-[10px]"
+        className="mt-0.5 flex min-h-11 w-full items-center rounded text-left text-sm leading-[1.35] font-semibold text-[#18181b] after:absolute after:inset-0 after:rounded-[10px]"
       >
         {issue.title}
       </button>
@@ -333,12 +346,12 @@ function IssueCard({
           ))}
         </div>
       )}
-      <div className="mt-2.5 flex items-center gap-2 border-t border-[#edefe9] pt-2">
+      <div className="mt-2.5 flex items-center gap-2 border-t border-[#efeee8] pt-2">
         <Avatar member={assignee} index={assigneeIdx} />
         {issue.due_date && (
           <span
             className={`ml-auto flex items-center gap-1 text-xs font-semibold whitespace-nowrap ${
-              overdue ? 'text-[#a7293c]' : 'text-[#596780]'
+              overdue ? 'text-[#a7293c]' : 'text-zinc-600'
             }`}
           >
             <Icon name="calendar" size={13} />
@@ -348,7 +361,7 @@ function IssueCard({
         {commentCount > 0 && (
           <span
             aria-label={`${commentCount} comments`}
-            className={`flex items-center gap-0.5 text-xs font-semibold text-[#596780] ${
+            className={`flex items-center gap-0.5 text-xs font-semibold text-zinc-600 ${
               !issue.due_date ? 'ml-auto' : ''
             }`}
           >
@@ -374,6 +387,7 @@ type DraftIssue = {
   git_branch: string;
   pr_url: string;
   version: number;
+  readOnly: boolean;
 };
 
 export function App() {
@@ -407,22 +421,17 @@ export function App() {
   const [notice, setNotice] = useState('');
   const [dismissedInboxIds, setDismissedInboxIds] = useState<string[]>([]);
 
-  // Workspace creation (only when user has 0 workspaces)
-  const [newWsName, setNewWsName] = useState('');
-  const [newWsSlug, setNewWsSlug] = useState('');
-  const [wsCreating, setWsCreating] = useState(false);
-  const [wsError, setWsError] = useState('');
-
-  // Project creation dialog
+  // Project creation dialog (execs only)
   const [newProjectOpen, setNewProjectOpen] = useState(false);
   const [newProjKey, setNewProjKey] = useState('');
   const [newProjName, setNewProjName] = useState('');
   const [projCreating, setProjCreating] = useState(false);
   const [projError, setProjError] = useState('');
 
-  // Team access (allowed emails) dialog
+  // Team access (allowed emails) dialog (execs only)
   const [accessOpen, setAccessOpen] = useState(false);
   const [allowEmailInput, setAllowEmailInput] = useState('');
+  const [allowNameInput, setAllowNameInput] = useState('');
   const [allowRoleInput, setAllowRoleInput] = useState<Role>('member');
   const [allowError, setAllowError] = useState('');
 
@@ -450,12 +459,13 @@ export function App() {
   const meQuery = useQuery({
     queryKey: ['me', hasSession],
     enabled: authReady && hasSession,
+    retry: false,
     queryFn: api.getMe,
   });
 
   const workspacesQuery = useQuery({
     queryKey: ['workspaces', hasSession],
-    enabled: authReady && hasSession,
+    enabled: authReady && hasSession && meQuery.isSuccess,
     queryFn: async () => (await api.listWorkspaces()).workspaces,
   });
 
@@ -496,17 +506,18 @@ export function App() {
   const projects = projectsQuery.data ?? [];
   const allStates = statesQuery.data ?? [];
   const issues = issuesQuery.data ?? [];
+  const currentUserId = meQuery.data?.user.id ?? '';
 
-  const currentMemberRole = useMemo(() => {
-    const uid = meQuery.data?.user.id;
-    return members.find((m) => m.user_id === uid)?.role ?? null;
-  }, [members, meQuery.data?.user.id]);
-
-  const isAdmin = currentMemberRole === 'owner' || currentMemberRole === 'admin';
+  const currentMember = useMemo(
+    () => members.find((m) => m.user_id === currentUserId) ?? null,
+    [members, currentUserId]
+  );
+  const currentRole: Role = currentMember?.role ?? 'member';
+  const isExec = isExecRole(currentRole);
 
   const allowedEmailsQuery = useQuery({
     queryKey: ['allowed-emails', activeWorkspace?.id],
-    enabled: Boolean(activeWorkspace?.id) && accessOpen && isAdmin,
+    enabled: Boolean(activeWorkspace?.id) && accessOpen && isExec,
     queryFn: async () =>
       (await api.listAllowedEmails(activeWorkspace!.id)).allowedEmails,
   });
@@ -530,11 +541,14 @@ export function App() {
   }, [members, selectedMemberId]);
 
   const createIssueMutation = useCreateIssueMutation(activeWorkspace?.id ?? null);
+  const deleteIssueMutation = useDeleteIssueMutation(activeWorkspace?.id ?? null);
   const updateIssueMutation = useUpdateIssueMutation(
     activeWorkspace?.id ?? null,
-    () => {
+    (err) => {
       const msg =
-        'This task changed in another view or browser. Reopen it to edit the latest version.';
+        err.status === 409
+          ? 'This task changed in another view or browser. Reopen it to edit the latest version.'
+          : err.message;
       setEditError(msg);
       setNotice(msg);
     }
@@ -572,10 +586,14 @@ export function App() {
         e.preventDefault();
         searchRef.current?.focus();
       }
+      if (e.key === 'Escape') {
+        if (newProjectOpen) setNewProjectOpen(false);
+        if (accessOpen) setAccessOpen(false);
+      }
     }
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [editing]);
+  }, [editing, newProjectOpen, accessOpen]);
 
   useEffect(() => {
     if (!notice) return;
@@ -612,6 +630,10 @@ export function App() {
   function getIssueKey(issue: Issue): string {
     const proj = projectById.get(issue.project_id);
     return proj ? formatIssueKey(proj.key, issue.seq_id) : `#${issue.seq_id}`;
+  }
+
+  function canEditIssue(issue: Issue): boolean {
+    return canEditIssueForAssignee(currentRole, issue.assignee_id, currentUserId);
   }
 
   function navigate(
@@ -737,6 +759,7 @@ export function App() {
       git_branch: item.git_branch ?? '',
       pr_url: item.pr_url ?? '',
       version: item.version,
+      readOnly: !canEditIssue(item),
     });
     setCommentText('');
     setEditError('');
@@ -748,7 +771,7 @@ export function App() {
       projectFilter ||
       (scope === 'project' ? selectedProjectId : projects[0]?.id ?? '');
     if (!defaultProjId) {
-      setNewProjectOpen(true);
+      if (isExec) setNewProjectOpen(true);
       return;
     }
     setDraft({
@@ -757,13 +780,18 @@ export function App() {
       title: '',
       status,
       priority: 'none',
-      assignee_id: scope === 'member' ? selectedMemberId : assigneeFilter,
+      assignee_id: isExec
+        ? scope === 'member'
+          ? selectedMemberId
+          : assigneeFilter
+        : currentUserId,
       due_date: '',
       labelsText: '',
       description_md: '',
       git_branch: '',
       pr_url: '',
       version: 1,
+      readOnly: false,
     });
     setCommentText('');
     setEditError('');
@@ -772,7 +800,7 @@ export function App() {
 
   async function saveDraft(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
-    if (!draft || !draft.title.trim()) return;
+    if (!draft || draft.readOnly || !draft.title.trim()) return;
     setSaving(true);
     setEditError('');
 
@@ -856,14 +884,15 @@ export function App() {
     if (!draggedId || draggedId === beforeIssueId) return;
 
     const dragged = issues.find((i) => i.id === draggedId);
-    if (!dragged) return;
+    if (!dragged || !canEditIssue(dragged)) return;
 
     const targetStateId = findStateIdForProject(dragged.project_id, targetStatus);
     if (!targetStateId) return;
 
-    const col = visible
+    // Always calculate fractional position against position-sorted column order
+    const col = issues
       .filter((i) => getStatusName(i) === targetStatus && i.id !== dragged.id)
-      .sort((a, b) => comparePositions(a.position, b.position));
+      .sort((a, b) => comparePositions(a.position, b.position) || a.seq_id - b.seq_id);
 
     let beforePos: string | null = null;
     let afterPos: string | null = null;
@@ -905,6 +934,10 @@ export function App() {
   }
 
   function toggleComplete(item: Issue) {
+    if (!canEditIssue(item)) {
+      setNotice('Only execs can edit another member’s to-do task');
+      return;
+    }
     const currentStatus = getStatusName(item);
     const nextStatus: StatusName = currentStatus === 'Done' ? 'Todo' : 'Done';
     const nextStateId = findStateIdForProject(item.project_id, nextStatus);
@@ -930,37 +963,25 @@ export function App() {
     );
   }
 
+  async function handleDeleteDraft() {
+    if (!draft?.id || !isExec) return;
+    setSaving(true);
+    try {
+      const key = getIssueKey(issues.find((i) => i.id === draft.id)!);
+      await deleteIssueMutation.mutateAsync(draft.id);
+      setDraft(null);
+      setNotice(`${key} deleted`);
+    } catch (err) {
+      setEditError(err instanceof Error ? err.message : 'Could not delete task');
+    } finally {
+      setSaving(false);
+    }
+  }
+
   async function handleAddComment() {
     const body = commentText.trim();
     if (!body || !draft?.id) return;
     addCommentMutation.mutate({ issueId: draft.id, body });
-  }
-
-  async function handleCreateWorkspace(e: FormEvent) {
-    e.preventDefault();
-    setWsCreating(true);
-    setWsError('');
-    try {
-      const slug =
-        newWsSlug.trim().toLowerCase() ||
-        newWsName
-          .trim()
-          .toLowerCase()
-          .replace(/[^a-z0-9]+/g, '-')
-          .replace(/^-|-$/g, '');
-      const { workspace } = await api.createWorkspace({
-        name: newWsName.trim(),
-        slug,
-      });
-      await queryClient.invalidateQueries({ queryKey: ['workspaces'] });
-      setSelectedWorkspaceId(workspace.id);
-      setNewWsName('');
-      setNewWsSlug('');
-    } catch (err) {
-      setWsError(err instanceof Error ? err.message : 'Failed to create workspace');
-    } finally {
-      setWsCreating(false);
-    }
   }
 
   async function handleCreateProject(e: FormEvent) {
@@ -999,15 +1020,17 @@ export function App() {
       await api.addAllowedEmail(activeWorkspace.id, {
         email: allowEmailInput.trim(),
         role: allowRoleInput,
+        display_name: allowNameInput.trim() || null,
       });
       setAllowEmailInput('');
+      setAllowNameInput('');
       await Promise.all([
         queryClient.invalidateQueries({
           queryKey: ['allowed-emails', activeWorkspace.id],
         }),
         queryClient.invalidateQueries({ queryKey: ['members', activeWorkspace.id] }),
       ]);
-      setNotice('Allowed email added');
+      setNotice('Allowed email updated');
     } catch (err) {
       setAllowError(err instanceof Error ? err.message : 'Failed to add email');
     }
@@ -1028,12 +1051,13 @@ export function App() {
 
   if (!isSupabaseConfigured) {
     return (
-      <div className="flex min-h-screen items-center justify-center bg-[#f7f7f2] p-6">
-        <div className="max-w-md rounded-2xl border border-[#e5e8df] bg-white p-6 shadow-lg">
-          <h1 className="text-lg font-bold text-[#232820]">
+      <div className="flex min-h-screen items-center justify-center bg-[#f6f5ef] p-6">
+        <div className="max-w-md rounded-2xl border border-[#e5e3d8] bg-white p-6 shadow-lg space-y-4">
+          <HumanzeeWordmarkBanner />
+          <h1 className="text-lg font-bold text-[#111111]">
             Missing Supabase Configuration
           </h1>
-          <p className="mt-2 text-sm text-[#596158]">
+          <p className="text-sm text-zinc-600">
             Set <code>VITE_SUPABASE_URL</code> and <code>VITE_SUPABASE_ANON_KEY</code>.
           </p>
         </div>
@@ -1043,7 +1067,7 @@ export function App() {
 
   if (!authReady) {
     return (
-      <div className="flex min-h-screen items-center justify-center bg-[#f7f7f2] text-sm font-medium text-[#596158]">
+      <div className="flex min-h-screen items-center justify-center bg-[#f6f5ef] text-sm font-medium text-zinc-600">
         Loading session…
       </div>
     );
@@ -1053,11 +1077,31 @@ export function App() {
     return <AuthScreen />;
   }
 
+  if (meQuery.isError) {
+    const errMsg =
+      meQuery.error instanceof Error
+        ? meQuery.error.message
+        : 'Access check failed';
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-[#f6f5ef] p-6">
+        <div className="max-w-md rounded-2xl border border-[#e5e3d8] bg-white p-6 shadow-xl space-y-4">
+          <HumanzeeWordmarkBanner />
+          <h1 className="text-lg font-bold text-[#111111]">Access Restricted</h1>
+          <p className="text-sm text-[#84492d]">{errMsg}</p>
+          <button type="button" onClick={() => void signOut()} className={primary}>
+            Sign out
+          </button>
+        </div>
+      </div>
+    );
+  }
+
   if (workspacesQuery.isError) {
     return (
-      <div className="flex min-h-screen items-center justify-center bg-[#f7f7f2] p-6">
-        <div className="max-w-md rounded-2xl border border-[#e5e8df] bg-white p-6 shadow-lg space-y-4">
-          <h1 className="text-lg font-bold text-[#232820]">Unable to reach workspace</h1>
+      <div className="flex min-h-screen items-center justify-center bg-[#f6f5ef] p-6">
+        <div className="max-w-md rounded-2xl border border-[#e5e3d8] bg-white p-6 shadow-lg space-y-4">
+          <HumanzeeWordmarkBanner />
+          <h1 className="text-lg font-bold text-[#111111]">Unable to reach workspace</h1>
           <p className="text-sm text-[#84492d]">
             {workspacesQuery.error instanceof Error
               ? workspacesQuery.error.message
@@ -1080,66 +1124,16 @@ export function App() {
     );
   }
 
-  if (workspacesQuery.isSuccess && workspacesQuery.data.length === 0) {
-    return (
-      <div className="flex min-h-screen items-center justify-center bg-[#f7f7f2] p-4">
-        <div className="w-full max-w-md rounded-2xl border border-[#e5e8df] bg-white p-6 shadow-xl space-y-4">
-          <div>
-            <h1 className="text-xl font-bold text-[#232820]">
-              Create your workspace
-            </h1>
-            <p className="mt-1 text-sm text-[#596158]">
-              Signed in as {meQuery.data?.user.email}. If you were expecting an invite to
-              Humanzee Labs, ask an admin to add your email.
-            </p>
-          </div>
-          {wsError && (
-            <p role="alert" className="rounded-lg bg-[#faeee7] p-3 text-sm text-[#84492d]">
-              {wsError}
-            </p>
-          )}
-          <form onSubmit={handleCreateWorkspace} className="grid gap-3">
-            <Field label="Workspace name">
-              <input
-                required
-                value={newWsName}
-                onChange={(e) => setNewWsName(e.target.value)}
-                placeholder="Humanzee Labs"
-                className={inputClass}
-              />
-            </Field>
-            <Field label="Slug (optional)">
-              <input
-                value={newWsSlug}
-                onChange={(e) => setNewWsSlug(e.target.value)}
-                placeholder="humanzee-labs"
-                className={inputClass}
-              />
-            </Field>
-            <div className="flex justify-between pt-2">
-              <button type="button" onClick={() => void signOut()} className={neutral}>
-                Sign out
-              </button>
-              <button type="submit" disabled={wsCreating} className={primary}>
-                {wsCreating ? 'Creating…' : 'Create workspace'}
-              </button>
-            </div>
-          </form>
-        </div>
-      </div>
-    );
-  }
-
   const activeProject = projectById.get(selectedProjectId) ?? projects[0];
   const activeProjectTheme = activeProject
     ? PROJECT_THEME[activeProject.key] ?? {
         icon: 'grid' as const,
-        style: 'bg-[#e9edff] text-[#3855c8]',
+        style: 'bg-[#111111] text-[#F5E600]',
         desc: `${activeProject.name} project tasks and sprints.`,
       }
     : {
         icon: 'grid' as const,
-        style: 'bg-[#e9edff] text-[#3855c8]',
+        style: 'bg-[#111111] text-[#F5E600]',
         desc: '',
       };
   const selectedMember = members.find((m) => m.user_id === selectedMemberId);
@@ -1148,25 +1142,36 @@ export function App() {
     scope === 'master'
       ? 'Master Board'
       : scope === 'member'
-      ? `${getMemberDisplay(selectedMember ?? { workspace_id: '', user_id: selectedMemberId, role: 'member', created_at: '' }).split(/[\s@]/)[0]}’s to-do list`
+      ? isExec
+        ? `${getMemberDisplay(
+            selectedMember ?? {
+              workspace_id: '',
+              user_id: selectedMemberId,
+              role: 'member',
+              created_at: '',
+            }
+          ).split(/[\s@]/)[0]}’s to-do list`
+        : 'My to-do list'
       : scope === 'inbox'
       ? 'Inbox'
       : activeProject?.name ?? 'Projects';
 
   const pageSubtitle =
     scope === 'master'
-      ? 'Every task, across every project. One place to see what’s moving.'
+      ? isExec
+        ? 'Every task across every project at Humanzee Labs & Dots.'
+        : 'Tasks across your accessible projects (Dots Core & Humanzee Platform).'
       : scope === 'member'
-      ? `Tasks assigned to ${selectedMember ? getMemberDisplay(selectedMember) : 'member'} across all projects.`
+      ? `Tasks assigned to ${selectedMember ? getMemberDisplay(selectedMember) : 'you'} across projects.`
       : scope === 'inbox'
       ? 'Overdue tasks and everything due in the next three days.'
       : activeProjectTheme.desc;
 
   const navRow = (active: boolean) =>
-    `flex min-h-11 w-full items-center gap-2.5 rounded-lg px-2.5 text-left text-sm ${
+    `flex min-h-11 w-full items-center gap-2.5 rounded-lg px-2.5 text-left text-sm transition-colors ${
       active
-        ? 'bg-[#e5ebe1] font-semibold text-[#284b36]'
-        : 'font-medium text-[#4e544b] hover:bg-[#ebede7]'
+        ? 'bg-[#fef6b8] font-bold text-[#111111] ring-1 ring-[#e8db68]'
+        : 'font-medium text-[#3f3f46] hover:bg-[#ecebe3]'
     }`;
 
   const canWrite = Boolean(activeWorkspace) && !saving && !updateIssueMutation.isPending;
@@ -1178,46 +1183,39 @@ export function App() {
     : '';
 
   return (
-    <div className="min-h-screen lg:grid lg:grid-cols-[228px_minmax(0,1fr)]">
+    <div className="min-h-screen lg:grid lg:grid-cols-[236px_minmax(0,1fr)]">
       {mobileNavOpen && (
         <button
           aria-label="Close navigation"
           onClick={() => setMobileNavOpen(false)}
-          className="fixed inset-0 z-30 bg-[#202820]/45 lg:hidden"
+          className="fixed inset-0 z-30 bg-black/50 lg:hidden"
         />
       )}
 
       <aside
         className={`${
           mobileNavOpen ? 'flex' : 'hidden'
-        } fixed inset-y-0 left-0 z-40 w-[228px] flex-col overflow-y-auto border-r border-[#e9ebe3] bg-[#f7f7f2] text-[#32392f] lg:sticky lg:top-0 lg:flex lg:h-dvh`}
+        } fixed inset-y-0 left-0 z-40 w-[236px] flex-col overflow-y-auto border-r border-[#e7e5da] bg-[#f6f5ef] text-[#18181b] lg:sticky lg:top-0 lg:flex lg:h-dvh`}
       >
-        <div className="flex items-center gap-3 px-5 pt-5 pb-7">
-          <div className="grid size-9 shrink-0 place-items-center rounded-[9px] bg-[#315843] text-white">
-            <svg aria-hidden="true" width="23" height="23" viewBox="0 0 24 24" fill="none">
-              <path
-                d="M2.5 11.8 12 3l9.5 8.8-3.5 3.3-6-5.6-6 5.6-3.5-3.3Z"
-                fill="currentColor"
-              />
-              <path
-                d="M8.1 16.8 12 13l3.9 3.8L12 21l-3.9-4.2Z"
-                fill="currentColor"
-                opacity=".7"
-              />
-            </svg>
-          </div>
+        <div className="flex items-center gap-3 px-4 pt-5 pb-6">
+          <HumanzeeMark size={38} />
           <div className="min-w-0">
-            <div className="truncate text-[15px] leading-tight font-bold tracking-[-.035em] text-[#252b23]">
+            <div className="truncate text-[15px] leading-tight font-extrabold tracking-[-.02em] text-[#111111]">
               Humanzee PM
             </div>
-            <div className="mt-1 truncate text-xs font-medium text-[#60675b]">
-              {activeWorkspace?.name ?? 'Team workspace'}
+            <div className="mt-0.5 flex items-center gap-1.5 text-xs font-medium text-zinc-600">
+              <span className="truncate">{activeWorkspace?.name ?? 'Humanzee Labs'}</span>
+              {isExec && (
+                <span className="rounded bg-[#111111] px-1.5 py-0.5 text-[10px] font-bold text-[#F5E600]">
+                  EXEC
+                </span>
+              )}
             </div>
           </div>
         </div>
 
         <nav aria-label="Workspace navigation" className="px-3">
-          <p className="px-2.5 pb-1.5 text-xs font-bold tracking-[.11em] text-[#656c60] uppercase">
+          <p className="px-2.5 pb-1.5 text-xs font-bold tracking-[.11em] text-zinc-500 uppercase">
             Workspace
           </p>
           {(
@@ -1235,16 +1233,16 @@ export function App() {
               <Icon name={item.icon} size={17} />
               {item.name}
               {item.id === 'inbox' && inboxCount > 0 && (
-                <span className="ml-auto rounded-md bg-[#edeee8] px-1.5 py-0.5 text-xs text-[#535b50]">
+                <span className="ml-auto rounded-md bg-[#111111] px-1.5 py-0.5 text-xs font-bold text-[#F5E600]">
                   {inboxCount}
                 </span>
               )}
             </button>
           ))}
 
-          <div className="mt-5 border-t border-[#e5e7df] pt-4">
-            <p className="px-2.5 pb-1.5 text-xs font-bold tracking-[.11em] text-[#656c60] uppercase">
-              Team to-dos
+          <div className="mt-5 border-t border-[#e5e3d8] pt-4">
+            <p className="px-2.5 pb-1.5 text-xs font-bold tracking-[.11em] text-zinc-500 uppercase">
+              {isExec ? 'Team to-dos' : 'My to-dos'}
             </p>
             {members.map((m, idx) => (
               <button
@@ -1256,8 +1254,10 @@ export function App() {
                 className={navRow(scope === 'member' && selectedMemberId === m.user_id)}
               >
                 <Avatar member={m} index={idx} />
-                <span className="truncate">{getMemberDisplay(m)}</span>
-                <span className="ml-auto text-xs tabular-nums text-[#5e6659]">
+                <span className="truncate">
+                  {isExec ? getMemberDisplay(m) : 'My to-do list'}
+                </span>
+                <span className="ml-auto text-xs font-semibold tabular-nums text-zinc-600">
                   {
                     issues.filter(
                       (item) =>
@@ -1269,17 +1269,17 @@ export function App() {
             ))}
           </div>
 
-          <div className="mt-5 border-t border-[#e5e7df] pt-4">
+          <div className="mt-5 border-t border-[#e5e3d8] pt-4">
             <div className="flex items-center justify-between px-2.5 pb-1.5">
-              <p className="text-xs font-bold tracking-[.11em] text-[#656c60] uppercase">
+              <p className="text-xs font-bold tracking-[.11em] text-zinc-500 uppercase">
                 Projects
               </p>
-              {isAdmin && (
+              {isExec && (
                 <button
                   type="button"
                   aria-label="Create project"
                   onClick={() => setNewProjectOpen(true)}
-                  className="grid size-6 place-items-center rounded text-[#656c60] hover:bg-[#e5ebe1] hover:text-[#284b36]"
+                  className="grid size-6 place-items-center rounded text-zinc-600 hover:bg-[#fef6b8] hover:text-[#111111]"
                 >
                   <Icon name="plus" size={14} />
                 </button>
@@ -1288,7 +1288,7 @@ export function App() {
             {projects.map((p) => {
               const theme = PROJECT_THEME[p.key] ?? {
                 icon: 'grid' as const,
-                style: 'bg-[#e9edff] text-[#3855c8]',
+                style: 'bg-[#111111] text-[#F5E600]',
               };
               return (
                 <button
@@ -1305,7 +1305,7 @@ export function App() {
                     <Icon name={theme.icon} size={13} />
                   </span>
                   <span className="truncate">{p.name}</span>
-                  <span className="ml-auto text-xs font-semibold text-[#646c60]">
+                  <span className="ml-auto text-xs font-semibold text-zinc-500">
                     {p.key}
                   </span>
                 </button>
@@ -1315,22 +1315,22 @@ export function App() {
         </nav>
 
         <div className="mt-auto px-4 pt-8 pb-4">
-          {isAdmin && (
+          {isExec && (
             <button
               type="button"
               onClick={() => setAccessOpen(true)}
-              className="mb-3 flex min-h-10 w-full items-center gap-2 rounded-lg border border-[#e2e4dc] bg-white px-2.5 text-xs font-semibold text-[#484d44] hover:bg-[#f5f6f1]"
+              className="mb-3 flex min-h-10 w-full items-center gap-2 rounded-lg border border-[#dfddd1] bg-white px-2.5 text-xs font-semibold text-[#18181b] hover:bg-[#fef9c3]"
             >
               <Icon name="people" size={15} />
               Team access
             </button>
           )}
-          <div className="flex items-center gap-2 border-t border-[#e5e7df] pt-4 text-sm font-medium text-[#4c564a]">
+          <div className="flex items-center gap-2 border-t border-[#e5e3d8] pt-4 text-sm font-medium text-zinc-700">
             <span
               className={`size-2 shrink-0 rounded-full ${
                 realtimeStatus === 'connected' && !syncError
-                  ? 'bg-[#508566]'
-                  : 'bg-[#a37c38]'
+                  ? 'bg-[#367054]'
+                  : 'bg-[#d9b800]'
               }`}
             />
             {saving
@@ -1342,7 +1342,7 @@ export function App() {
               : 'Shared workspace'}
           </div>
           {meQuery.data?.user.email && (
-            <p className="mt-1 truncate text-xs text-[#60675b]">
+            <p className="mt-1 truncate text-xs text-zinc-500">
               {meQuery.data.user.email}
             </p>
           )}
@@ -1358,33 +1358,35 @@ export function App() {
       </aside>
 
       <div className="min-w-0">
-        <header className="flex min-h-[63px] flex-wrap items-center justify-between gap-2 border-b border-[#eceee8] bg-white px-4 py-2 sm:px-7 lg:px-9">
-          <div className="flex min-w-0 items-center gap-2.5 text-sm font-medium text-[#60675d]">
+        <header className="flex min-h-[63px] flex-wrap items-center justify-between gap-2 border-b border-[#ecebe2] bg-white px-4 py-2 sm:px-7 lg:px-9">
+          <div className="flex min-w-0 items-center gap-2.5 text-sm font-medium text-zinc-600">
             <button
               aria-label="Open navigation"
               aria-expanded={mobileNavOpen}
               onClick={() => setMobileNavOpen(true)}
-              className="grid size-11 shrink-0 place-items-center rounded-lg hover:bg-[#f0f2eb] lg:hidden"
+              className="grid size-11 shrink-0 place-items-center rounded-lg hover:bg-[#f4f3ec] lg:hidden"
             >
               <Icon name="menu" />
             </button>
             <span className="hidden sm:inline">
               {scope === 'member'
-                ? 'Team to-dos'
+                ? isExec
+                  ? 'Team to-dos'
+                  : 'My to-dos'
                 : scope === 'project'
                 ? 'Projects'
                 : 'Workspace'}
             </span>
-            <span aria-hidden="true" className="hidden text-[#747a70] sm:block">
+            <span aria-hidden="true" className="hidden text-zinc-400 sm:block">
               /
             </span>
-            <span className="truncate font-semibold text-[#292f26]">{pageTitle}</span>
+            <span className="truncate font-semibold text-[#111111]">{pageTitle}</span>
           </div>
           <div className="relative min-w-0 w-full sm:w-auto">
             <Icon
               name="search"
               size={17}
-              className="pointer-events-none absolute top-3.5 left-3 text-[#596780]"
+              className="pointer-events-none absolute top-3.5 left-3 text-zinc-500"
             />
             <input
               ref={searchRef}
@@ -1392,10 +1394,10 @@ export function App() {
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               placeholder="Search tasks…"
-              className="min-h-11 w-full rounded-lg border border-[#e8eae4] bg-[#f8f9f5] pr-14 pl-9 text-sm placeholder:text-[#596158] sm:w-[224px]"
+              className="min-h-11 w-full rounded-lg border border-[#e5e3d8] bg-[#faf9f4] pr-14 pl-9 text-sm placeholder:text-zinc-500 sm:w-[224px]"
             />
             {!search && (
-              <kbd className="pointer-events-none absolute top-2.5 right-2.5 rounded border border-[#e6e8e1] bg-white px-1.5 py-0.5 font-sans text-xs font-semibold text-[#545d51]">
+              <kbd className="pointer-events-none absolute top-2.5 right-2.5 rounded border border-[#e5e3d8] bg-white px-1.5 py-0.5 font-sans text-xs font-semibold text-zinc-600">
                 ⌘ K
               </kbd>
             )}
@@ -1406,7 +1408,7 @@ export function App() {
                   setSearch('');
                   searchRef.current?.focus();
                 }}
-                className="absolute inset-y-0 right-0 grid w-11 place-items-center rounded-lg text-[#54617a] hover:bg-[#e9edf6]"
+                className="absolute inset-y-0 right-0 grid w-11 place-items-center rounded-lg text-zinc-600 hover:bg-[#f0efe7]"
               >
                 <Icon name="close" size={16} />
               </button>
@@ -1418,8 +1420,8 @@ export function App() {
           <section aria-label="Task overview">
             <div className="flex flex-wrap items-end justify-between gap-4">
               <div className="min-w-0">
-                <div className="flex items-center gap-2 text-xs font-bold tracking-[.13em] text-[#4d6454] uppercase">
-                  <span className="grid size-9 place-items-center rounded-[10px] bg-[#e8efe4] text-[#365b43]">
+                <div className="flex items-center gap-2 text-xs font-bold tracking-[.13em] text-[#111111] uppercase">
+                  <span className="grid size-9 place-items-center rounded-[10px] bg-[#111111] text-[#F5E600]">
                     <Icon
                       name={
                         scope === 'project'
@@ -1434,17 +1436,17 @@ export function App() {
                     />
                   </span>
                   {scope === 'master'
-                    ? 'Workspace overview'
+                    ? 'Humanzee Labs · Overview'
                     : scope === 'project'
                     ? `Project / ${activeProject?.key ?? ''}`
                     : scope === 'member'
-                    ? 'Team checklist'
+                    ? 'Personal checklist'
                     : 'Upcoming work'}
                 </div>
-                <h1 className="mt-3 font-display text-[35px] leading-[1.06] font-bold tracking-[-.058em] text-[#242a22] sm:text-[44px]">
+                <h1 className="mt-3 font-display text-[35px] leading-[1.06] font-bold tracking-[-.05em] text-[#111111] sm:text-[44px]">
                   {pageTitle}
                 </h1>
-                <p className="mt-2.5 text-sm leading-relaxed text-[#596158] sm:text-[15px]">
+                <p className="mt-2.5 text-sm leading-relaxed text-zinc-600 sm:text-[15px]">
                   {pageSubtitle}
                 </p>
               </div>
@@ -1467,16 +1469,16 @@ export function App() {
                   key={metric.title}
                   className={`min-w-0 rounded-xl border px-3 py-3 sm:px-4 ${
                     i === 3
-                      ? 'border-[#e0e9df] bg-[#f3f7f0]'
-                      : 'border-[#eceee8] bg-[#fafbf8]'
+                      ? 'border-[#e8db68] bg-[#fefbe8]'
+                      : 'border-[#ecebe2] bg-[#faf9f4]'
                   }`}
                 >
-                  <p className="flex items-center gap-1.5 text-sm font-medium text-[#555f53]">
+                  <p className="flex items-center gap-1.5 text-sm font-medium text-zinc-600">
                     <Icon name={metric.icon} size={15} />
                     {metric.title}
                   </p>
                   <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1">
-                    <span className="text-2xl font-semibold tracking-[-.04em] tabular-nums">
+                    <span className="text-2xl font-semibold tracking-[-.04em] tabular-nums text-[#111111]">
                       {metric.value}
                     </span>
                     {i === 3 && (
@@ -1484,10 +1486,10 @@ export function App() {
                         role="progressbar"
                         aria-label="Tasks completed"
                         aria-valuenow={percent}
-                        className="h-1.5 min-w-8 flex-1 overflow-hidden rounded-full bg-[#dce7d8]"
+                        className="h-1.5 min-w-8 flex-1 overflow-hidden rounded-full bg-[#e6e2ba]"
                       >
                         <div
-                          className="h-full rounded-full bg-[#4a795c]"
+                          className="h-full rounded-full bg-[#111111]"
                           style={{ width: `${percent}%` }}
                         />
                       </div>
@@ -1499,7 +1501,7 @@ export function App() {
           </section>
 
           {issuesQuery.isLoading && (
-            <p role="status" className="mt-4 text-sm text-[#596158]">
+            <p role="status" className="mt-4 text-sm text-zinc-600">
               Loading shared tasks…
             </p>
           )}
@@ -1509,9 +1511,9 @@ export function App() {
             </p>
           )}
 
-          <div className="mt-6 flex flex-wrap items-center justify-between gap-2 border-b border-[#e9ece5] pb-2">
+          <div className="mt-6 flex flex-wrap items-center justify-between gap-2 border-b border-[#e9e7dc] pb-2">
             <div
-              className="flex flex-wrap items-center gap-1 rounded-[10px] bg-[#f3f4ef] p-1"
+              className="flex flex-wrap items-center gap-1 rounded-[10px] bg-[#f3f2eb] p-1"
               aria-label="Task view"
             >
               {scope === 'member'
@@ -1522,8 +1524,8 @@ export function App() {
                       onClick={() => setCompletion(mode)}
                       className={`min-h-11 rounded-lg px-3 text-sm font-semibold ${
                         completion === mode
-                          ? 'bg-white text-[#2e553e] shadow-sm'
-                          : 'text-[#596158] hover:bg-white/70'
+                          ? 'bg-[#111111] text-[#F5E600] shadow-sm'
+                          : 'text-zinc-600 hover:bg-white/80'
                       }`}
                     >
                       {mode}
@@ -1536,8 +1538,8 @@ export function App() {
                       onClick={() => setView(mode)}
                       className={`flex min-h-11 items-center gap-2 rounded-lg px-3 text-sm font-semibold ${
                         view === mode
-                          ? 'bg-white text-[#2e553e] shadow-sm'
-                          : 'text-[#596158] hover:bg-white/70'
+                          ? 'bg-[#111111] text-[#F5E600] shadow-sm'
+                          : 'text-zinc-600 hover:bg-white/80'
                       }`}
                     >
                       <Icon name={mode === 'Board' ? 'board' : 'list'} size={16} />
@@ -1547,7 +1549,7 @@ export function App() {
             </div>
             <div className="flex flex-wrap items-center gap-2">
               {(query || activeFilterCount > 0) && (
-                <span className="px-1 text-sm text-[#596158]" role="status">
+                <span className="px-1 text-sm text-zinc-600" role="status">
                   {visible.length} shown
                 </span>
               )}
@@ -1560,7 +1562,7 @@ export function App() {
                 <Icon name="filter" size={17} />
                 Filter & sort
                 {activeFilterCount > 0 && (
-                  <span className="rounded bg-[#e5ebe1] px-1.5 text-xs">
+                  <span className="rounded bg-[#111111] px-1.5 text-xs font-bold text-[#F5E600]">
                     {activeFilterCount}
                   </span>
                 )}
@@ -1571,7 +1573,7 @@ export function App() {
           {filtersOpen && (
             <div
               id="issue-filters"
-              className="mt-3 flex flex-wrap items-end gap-3 rounded-xl border border-[#e5e8df] bg-[#fafbf8] p-3"
+              className="mt-3 flex flex-wrap items-end gap-3 rounded-xl border border-[#e5e3d8] bg-[#faf9f4] p-3"
             >
               {scope !== 'project' && (
                 <Field label="Project">
@@ -1603,7 +1605,7 @@ export function App() {
                   ))}
                 </select>
               </Field>
-              {scope !== 'member' && (
+              {scope !== 'member' && isExec && (
                 <Field label="Assignee">
                   <select
                     className={inputClass}
@@ -1631,7 +1633,7 @@ export function App() {
                 </select>
               </Field>
               <button
-                className={`${control} text-[#315843] hover:bg-[#ebf0e7]`}
+                className={`${control} text-[#111111] hover:bg-[#fef6b8]`}
                 onClick={() => {
                   setPriorityFilter('');
                   setAssigneeFilter('');
@@ -1674,8 +1676,8 @@ export function App() {
                     }}
                     className={`min-w-0 rounded-xl border p-2 ${
                       dropZone === status.id
-                        ? 'border-[#689077] bg-[#e6f0e7]'
-                        : `border-black/[.035] ${status.lane}`
+                        ? 'border-[#111111] bg-[#fefbe8]'
+                        : `border-black/[.04] ${status.lane}`
                     }`}
                   >
                     <div className="flex min-h-11 min-w-0 items-center gap-1.5 pl-1">
@@ -1686,14 +1688,14 @@ export function App() {
                         <StatusMark status={status} />
                         {status.id}
                       </h2>
-                      <span className="text-xs font-semibold tabular-nums text-[#60675d]">
+                      <span className="text-xs font-semibold tabular-nums text-zinc-600">
                         {items.length}
                       </span>
                       <button
                         aria-label={`Add task to ${status.id}`}
                         disabled={!canWrite}
                         onClick={newInColumn}
-                        className="ml-auto grid size-11 shrink-0 place-items-center rounded-lg text-[#536055] hover:bg-white"
+                        className="ml-auto grid size-11 shrink-0 place-items-center rounded-lg text-zinc-600 hover:bg-white"
                       >
                         <Icon name="plus" size={16} />
                       </button>
@@ -1706,6 +1708,7 @@ export function App() {
                         const assigneeIdx = item.assignee_id
                           ? memberIndexById.get(item.assignee_id) ?? 0
                           : 0;
+                        const editable = canWrite && canEditIssue(item);
                         return (
                           <IssueCard
                             key={item.id}
@@ -1714,9 +1717,10 @@ export function App() {
                             statusName={status.id}
                             assignee={assignee}
                             assigneeIdx={assigneeIdx}
+                            draggableEnabled={editable}
                             open={() => openIssue(item)}
                             start={() => {
-                              if (canWrite) setDragIssueId(item.id);
+                              if (editable) setDragIssueId(item.id);
                             }}
                             end={() => {
                               setDragIssueId('');
@@ -1730,14 +1734,14 @@ export function App() {
                       })}
                     </div>
                     {items.length === 0 && (
-                      <p className="px-2 pt-3 pb-1 text-sm text-[#5b6359]">
+                      <p className="px-2 pt-3 pb-1 text-sm text-zinc-500">
                         {query || activeFilterCount ? 'No matching tasks' : 'No tasks yet'}
                       </p>
                     )}
                     <button
                       disabled={!canWrite}
                       onClick={newInColumn}
-                      className="mt-2 flex min-h-11 w-full items-center gap-2 rounded-lg px-2 text-left text-sm font-medium text-[#546052] hover:bg-white"
+                      className="mt-2 flex min-h-11 w-full items-center gap-2 rounded-lg px-2 text-left text-sm font-medium text-zinc-600 hover:bg-white"
                     >
                       <Icon name="plus" size={15} />
                       Add task
@@ -1747,10 +1751,10 @@ export function App() {
               })}
             </div>
           ) : (
-            <div className="mt-4 rounded-xl border border-[#e5e8df] bg-white">
+            <div className="mt-4 rounded-xl border border-[#e5e3d8] bg-white">
               <div
                 aria-hidden="true"
-                className="hidden grid-cols-[minmax(0,2.4fr)_1fr_1fr_1fr_1fr] gap-2 rounded-t-xl border-b border-[#e5e8df] bg-[#f6f7f2] px-4 py-3 text-sm font-semibold text-[#535d51] md:grid"
+                className="hidden grid-cols-[minmax(0,2.4fr)_1fr_1fr_1fr_1fr] gap-2 rounded-t-xl border-b border-[#e5e3d8] bg-[#f6f5ef] px-4 py-3 text-sm font-semibold text-zinc-700 md:grid"
               >
                 <span className="pl-11">Task</span>
                 <span>Status</span>
@@ -1769,10 +1773,11 @@ export function App() {
                   ? memberIndexById.get(item.assignee_id) ?? 0
                   : 0;
                 const proj = projectById.get(item.project_id);
+                const editable = canWrite && canEditIssue(item);
                 return (
                   <div
                     key={item.id}
-                    className="grid min-h-14 grid-cols-2 items-center gap-x-2 gap-y-1 border-b border-[#eef0eb] px-3 py-2 text-sm last:rounded-b-xl last:border-b-0 hover:bg-[#fafbf8] md:grid-cols-[minmax(0,2.4fr)_1fr_1fr_1fr_1fr] md:px-4"
+                    className="grid min-h-14 grid-cols-2 items-center gap-x-2 gap-y-1 border-b border-[#efeee8] px-3 py-2 text-sm last:rounded-b-xl last:border-b-0 hover:bg-[#faf9f4] md:grid-cols-[minmax(0,2.4fr)_1fr_1fr_1fr_1fr] md:px-4"
                   >
                     <div className="col-span-2 flex min-w-0 items-center md:col-span-1">
                       <button
@@ -1780,15 +1785,15 @@ export function App() {
                         role="checkbox"
                         aria-checked={statusName === 'Done'}
                         aria-label={`${item.title} completed`}
-                        disabled={!canWrite}
+                        disabled={!editable}
                         onClick={() => toggleComplete(item)}
-                        className="grid size-11 shrink-0 place-items-center rounded-lg hover:bg-[#eaf0e6]"
+                        className="grid size-11 shrink-0 place-items-center rounded-lg hover:bg-[#fef6b8] disabled:opacity-40"
                       >
                         <span
                           className={`grid size-[17px] place-items-center rounded-[5px] border ${
                             statusName === 'Done'
-                              ? 'border-[#315843] bg-[#315843] text-white'
-                              : 'border-[#838d81] bg-white'
+                              ? 'border-[#111111] bg-[#111111] text-[#F5E600]'
+                              : 'border-zinc-400 bg-white'
                           }`}
                         >
                           {statusName === 'Done' && <Icon name="check" size={13} />}
@@ -1798,12 +1803,12 @@ export function App() {
                         onClick={() => openIssue(item)}
                         className="min-h-11 min-w-0 rounded py-1 text-left font-semibold break-words hover:underline"
                       >
-                        <span className="mr-2 text-xs font-medium text-[#5e675c]">
+                        <span className="mr-2 text-xs font-medium text-zinc-500">
                           {getIssueKey(item)}
                         </span>
                         <span
                           className={
-                            statusName === 'Done' ? 'text-[#626b60] line-through' : ''
+                            statusName === 'Done' ? 'text-zinc-500 line-through' : ''
                           }
                         >
                           {item.title}
@@ -1817,21 +1822,21 @@ export function App() {
                     <span>
                       <PriorityBadge value={item.priority} />
                     </span>
-                    <span className="flex items-center gap-1.5 text-[#535d51]">
+                    <span className="flex items-center gap-1.5 text-zinc-700">
                       {scope === 'member' ? (
                         proj?.name ?? '—'
                       ) : (
                         <Avatar member={assignee} index={assigneeIdx} />
                       )}
                     </span>
-                    <span className="text-[#535d51]">
+                    <span className="text-zinc-600">
                       {item.due_date ? shortDate(item.due_date) : '—'}
                     </span>
                   </div>
                 );
               })}
               {!visible.length && (
-                <p className="p-8 text-center text-sm text-[#535d51]">
+                <p className="p-8 text-center text-sm text-zinc-600">
                   {scope === 'member' &&
                   completion === 'Open' &&
                   !query &&
@@ -1843,13 +1848,16 @@ export function App() {
             </div>
           )}
 
-          <footer className="mt-5 flex flex-wrap items-center justify-between gap-2 border-t border-[#eceee8] pt-4 text-sm text-[#5c6459]">
+          <footer className="mt-5 flex flex-wrap items-center justify-between gap-2 border-t border-[#ecebe2] pt-4 text-sm text-zinc-600">
             <span>
               {activeView === 'Board'
                 ? 'Drag tasks between columns, or open a task to edit its status.'
                 : 'Check off a task to complete it in every view.'}
             </span>
-            <span>Real-time workspace sync active.</span>
+            <span className="inline-flex items-center gap-2">
+              <HumanzeeMark size={18} />
+              Humanzee Labs · Real-time workspace sync active
+            </span>
           </footer>
         </main>
       </div>
@@ -1865,13 +1873,13 @@ export function App() {
         onClick={(e) => {
           if (e.target === e.currentTarget && !saving) setDraft(null);
         }}
-        className="fixed inset-y-0 right-0 left-auto m-0 h-dvh max-h-none w-full max-w-[520px] border-0 bg-white text-[#232820] shadow-2xl backdrop:bg-[#202820]/40"
+        className="fixed inset-y-0 right-0 left-auto m-0 h-dvh max-h-none w-full max-w-[520px] border-0 bg-white text-[#18181b] shadow-2xl backdrop:bg-black/45"
       >
         {draft && (
           <form key={draft.id || 'new'} onSubmit={saveDraft} className="flex min-h-full flex-col">
-            <div className="sticky top-0 z-10 flex items-center justify-between gap-3 border-b border-[#e5e8df] bg-white px-5 py-3 sm:px-6">
+            <div className="sticky top-0 z-10 flex items-center justify-between gap-3 border-b border-[#e5e3d8] bg-white px-5 py-3 sm:px-6">
               <div>
-                <p className="text-xs font-bold tracking-[.1em] text-[#4d6454] uppercase">
+                <p className="text-xs font-bold tracking-[.1em] text-zinc-500 uppercase">
                   {draft.id
                     ? `${getIssueKey(issues.find((i) => i.id === draft.id)!)} · v${draft.version}`
                     : projectById.get(draft.project_id)?.key ?? 'TASK'}
@@ -1885,17 +1893,24 @@ export function App() {
                 aria-label="Close task"
                 disabled={saving}
                 onClick={() => setDraft(null)}
-                className="grid size-11 place-items-center rounded-lg text-[#535d51] hover:bg-[#eff2eb]"
+                className="grid size-11 place-items-center rounded-lg text-zinc-600 hover:bg-[#f4f3ec]"
               >
                 <Icon name="close" size={20} />
               </button>
             </div>
 
             <div className="grid gap-4 px-5 py-5 sm:px-6">
+              {draft.readOnly && (
+                <p className="rounded-lg border border-[#e8db68] bg-[#fefbe8] p-3 text-xs font-medium text-[#111111]">
+                  Assigned to another team member — only execs can edit this task, though you can leave a comment below.
+                </p>
+              )}
+
               <Field label="Title">
                 <input
                   autoFocus
                   required
+                  disabled={draft.readOnly}
                   maxLength={300}
                   className={inputClass}
                   value={draft.title}
@@ -1922,19 +1937,19 @@ export function App() {
 
               <div>
                 <div className="mb-1.5 flex items-center justify-between">
-                  <span className="text-sm font-semibold text-[#454c42]">
+                  <span className="text-sm font-semibold text-[#27272a]">
                     Description
                   </span>
                   <button
                     type="button"
                     onClick={() => setPreviewDesc(!previewDesc)}
-                    className="text-xs font-semibold text-[#315843] hover:underline"
+                    className="text-xs font-semibold text-[#111111] underline decoration-[#d9c800]"
                   >
                     {previewDesc ? 'Edit Markdown' : 'Preview'}
                   </button>
                 </div>
-                {previewDesc ? (
-                  <div className="min-h-[108px] rounded-lg border border-[#dfe2d9] bg-[#fafbf8] p-3">
+                {previewDesc || draft.readOnly ? (
+                  <div className="min-h-[108px] rounded-lg border border-[#dedcd2] bg-[#faf9f4] p-3">
                     <MarkdownRenderer content={draft.description_md} />
                   </div>
                 ) : (
@@ -1954,6 +1969,7 @@ export function App() {
               <div className="grid grid-cols-2 gap-3">
                 <Field label="Status">
                   <select
+                    disabled={draft.readOnly}
                     className={inputClass}
                     value={draft.status}
                     onChange={(e) =>
@@ -1967,6 +1983,7 @@ export function App() {
                 </Field>
                 <Field label="Priority">
                   <select
+                    disabled={draft.readOnly}
                     className={inputClass}
                     value={draft.priority}
                     onChange={(e) =>
@@ -1982,6 +1999,7 @@ export function App() {
                 </Field>
                 <Field label="Assignee">
                   <select
+                    disabled={draft.readOnly || !isExec}
                     className={inputClass}
                     value={draft.assignee_id}
                     onChange={(e) => setDraft({ ...draft, assignee_id: e.target.value })}
@@ -1996,6 +2014,7 @@ export function App() {
                 </Field>
                 <Field label="Due date">
                   <input
+                    disabled={draft.readOnly}
                     type="date"
                     className={inputClass}
                     value={draft.due_date}
@@ -2006,6 +2025,7 @@ export function App() {
 
               <Field label="Labels">
                 <input
+                  disabled={draft.readOnly}
                   className={inputClass}
                   value={draft.labelsText}
                   onChange={(e) => setDraft({ ...draft, labelsText: e.target.value })}
@@ -2016,6 +2036,7 @@ export function App() {
               <div className="grid gap-3 sm:grid-cols-2">
                 <Field label="Git branch">
                   <input
+                    disabled={draft.readOnly}
                     className={inputClass}
                     value={draft.git_branch}
                     onChange={(e) => setDraft({ ...draft, git_branch: e.target.value })}
@@ -2024,6 +2045,7 @@ export function App() {
                 </Field>
                 <Field label="Pull request URL">
                   <input
+                    disabled={draft.readOnly}
                     type="url"
                     className={inputClass}
                     value={draft.pr_url}
@@ -2034,20 +2056,20 @@ export function App() {
               </div>
 
               {draft.id && (
-                <section className="grid gap-3 border-t border-[#e5e8df] pt-4">
+                <section className="grid gap-3 border-t border-[#e5e3d8] pt-4">
                   <h3 className="font-bold">
                     Comments{' '}
-                    <span className="text-sm text-[#596780]">
+                    <span className="text-sm text-zinc-500">
                       ({draftCommentsQuery.data?.length ?? 0})
                     </span>
                   </h3>
                   {(draftCommentsQuery.data ?? []).map((c) => (
                     <div
                       key={c.id}
-                      className="rounded-lg bg-[#f4f6f0] p-3 text-sm break-words"
+                      className="rounded-lg bg-[#f6f5ef] p-3 text-sm break-words"
                     >
-                      <div className="mb-1 flex items-center justify-between text-xs text-[#60675b]">
-                        <span className="font-semibold text-[#32392f]">
+                      <div className="mb-1 flex items-center justify-between text-xs text-zinc-500">
+                        <span className="font-semibold text-[#111111]">
                           {c.author_name ?? 'Member'}
                         </span>
                         <span>{new Date(c.created_at).toLocaleString()}</span>
@@ -2075,7 +2097,7 @@ export function App() {
                       disabled={
                         !commentText.trim() || !canWrite || addCommentMutation.isPending
                       }
-                      className={`${neutral} disabled:cursor-not-allowed disabled:bg-[#eff2eb]`}
+                      className={`${neutral} disabled:cursor-not-allowed disabled:bg-zinc-100`}
                       onClick={() => void handleAddComment()}
                     >
                       {addCommentMutation.isPending ? 'Posting…' : 'Post'}
@@ -2091,7 +2113,18 @@ export function App() {
               </p>
             )}
 
-            <div className="sticky bottom-0 mt-auto flex flex-wrap justify-end gap-2 border-t border-[#e5e8df] bg-white px-5 py-3 sm:px-6">
+            <div className="sticky bottom-0 mt-auto flex flex-wrap justify-end gap-2 border-t border-[#e5e3d8] bg-white px-5 py-3 sm:px-6">
+              {draft.id && isExec && (
+                <button
+                  type="button"
+                  disabled={saving}
+                  onClick={() => void handleDeleteDraft()}
+                  className={`${neutral} mr-auto text-[#9a354d] hover:bg-[#ffebef]`}
+                >
+                  <Icon name="trash" size={15} />
+                  Delete
+                </button>
+              )}
               {scope === 'inbox' && draft.id && (
                 <button
                   type="button"
@@ -2104,7 +2137,7 @@ export function App() {
                       `${issue ? getIssueKey(issue) : 'Task'} dismissed from inbox`
                     );
                   }}
-                  className={`${neutral} mr-auto`}
+                  className={neutral}
                 >
                   Dismiss from inbox
                 </button>
@@ -2117,24 +2150,26 @@ export function App() {
               >
                 Cancel
               </button>
-              <button type="submit" disabled={!canWrite} className={primary}>
-                {saving ? 'Saving…' : draft.id ? 'Save changes' : 'Create task'}
-              </button>
+              {!draft.readOnly && (
+                <button type="submit" disabled={!canWrite} className={primary}>
+                  {saving ? 'Saving…' : draft.id ? 'Save changes' : 'Create task'}
+                </button>
+              )}
             </div>
           </form>
         )}
       </dialog>
 
-      {/* New Project Modal */}
+      {/* New Project Modal (Execs only) */}
       {newProjectOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#202820]/40 p-4">
-          <div className="w-full max-w-md rounded-2xl border border-[#e5e8df] bg-white p-6 shadow-2xl">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
+          <div className="w-full max-w-md rounded-2xl border border-[#e5e3d8] bg-white p-6 shadow-2xl">
             <div className="flex items-center justify-between">
-              <h2 className="text-lg font-bold text-[#232820]">Create project</h2>
+              <h2 className="text-lg font-bold text-[#111111]">Create project</h2>
               <button
                 type="button"
                 onClick={() => setNewProjectOpen(false)}
-                className="grid size-9 place-items-center rounded-lg hover:bg-[#eff2eb]"
+                className="grid size-9 place-items-center rounded-lg hover:bg-[#f4f3ec]"
               >
                 <Icon name="close" size={18} />
               </button>
@@ -2182,21 +2217,21 @@ export function App() {
         </div>
       )}
 
-      {/* Team Access / Allowed Emails Modal */}
+      {/* Team Access / Allowed Emails Modal (Execs only) */}
       {accessOpen && activeWorkspace && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#202820]/40 p-4">
-          <div className="w-full max-w-lg rounded-2xl border border-[#e5e8df] bg-white p-6 shadow-2xl">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
+          <div className="w-full max-w-xl rounded-2xl border border-[#e5e3d8] bg-white p-6 shadow-2xl">
             <div className="flex items-center justify-between">
               <div>
-                <h2 className="text-lg font-bold text-[#232820]">Team access</h2>
-                <p className="text-xs text-[#596158]">
-                  Approved emails automatically join {activeWorkspace.name} on sign in.
+                <h2 className="text-lg font-bold text-[#111111]">Team access</h2>
+                <p className="text-xs text-zinc-600">
+                  Execs (Owner/Admin) have full access to OPS, LGL & all to-do lists. Members see Dots & Humanzee Platform + their own to-do list.
                 </p>
               </div>
               <button
                 type="button"
                 onClick={() => setAccessOpen(false)}
-                className="grid size-9 place-items-center rounded-lg hover:bg-[#eff2eb]"
+                className="grid size-9 place-items-center rounded-lg hover:bg-[#f4f3ec]"
               >
                 <Icon name="close" size={18} />
               </button>
@@ -2208,22 +2243,29 @@ export function App() {
               </p>
             )}
 
-            <form onSubmit={handleAddAllowedEmail} className="mt-4 flex flex-wrap gap-2">
+            <form onSubmit={handleAddAllowedEmail} className="mt-4 grid gap-2 sm:grid-cols-[1fr_1.4fr_auto_auto]">
+              <input
+                type="text"
+                value={allowNameInput}
+                onChange={(e) => setAllowNameInput(e.target.value)}
+                placeholder="Name"
+                className={inputClass}
+              />
               <input
                 type="email"
                 required
                 value={allowEmailInput}
                 onChange={(e) => setAllowEmailInput(e.target.value)}
-                placeholder="teammate@company.com"
-                className={`${inputClass} min-w-0 flex-1`}
+                placeholder="teammate@gmail.com"
+                className={inputClass}
               />
               <select
                 value={allowRoleInput}
                 onChange={(e) => setAllowRoleInput(e.target.value as Role)}
-                className="min-h-11 rounded-lg border border-[#dfe2d9] bg-white px-3 text-sm text-[#232820]"
+                className="min-h-11 rounded-lg border border-[#dedcd2] bg-white px-3 text-sm text-[#18181b]"
               >
                 <option value="member">Member</option>
-                <option value="admin">Admin</option>
+                <option value="admin">Exec (Admin)</option>
               </select>
               <button type="submit" className={primary}>
                 Allow
@@ -2231,35 +2273,54 @@ export function App() {
             </form>
 
             <div className="mt-4 max-h-64 space-y-2 overflow-y-auto">
-              {(allowedEmailsQuery.data ?? []).length === 0 ? (
-                <p className="text-xs text-[#60675b]">No invite emails added yet.</p>
-              ) : (
-                (allowedEmailsQuery.data ?? []).map((entry) => (
+              {(allowedEmailsQuery.data ?? []).map((entry) => {
+                const joined = members.some(
+                  (m) => m.email?.toLowerCase() === entry.email.toLowerCase()
+                );
+                return (
                   <div
                     key={entry.email}
-                    className="flex items-center justify-between rounded-lg border border-[#eceee8] bg-[#fafbf8] px-3 py-2 text-sm"
+                    className="flex items-center justify-between rounded-lg border border-[#ecebe2] bg-[#faf9f4] px-3 py-2 text-sm"
                   >
                     <div className="min-w-0">
-                      <div className="truncate font-medium text-[#232820]">
-                        {entry.email}
+                      <div className="flex items-center gap-2">
+                        <span className="truncate font-semibold text-[#111111]">
+                          {entry.display_name || entry.email}
+                        </span>
+                        <span
+                          className={`rounded px-1.5 py-0.5 text-[10px] font-bold uppercase ${
+                            entry.role === 'owner' || entry.role === 'admin'
+                              ? 'bg-[#111111] text-[#F5E600]'
+                              : 'bg-zinc-200 text-zinc-700'
+                          }`}
+                        >
+                          {entry.role === 'member' ? 'Member' : `Exec (${entry.role})`}
+                        </span>
+                        <span className="text-[11px] text-zinc-500">
+                          {joined ? '· Joined' : '· Pending sign-up'}
+                        </span>
                       </div>
-                      <div className="text-xs text-[#60675b] capitalize">{entry.role}</div>
+                      {entry.display_name && (
+                        <div className="truncate text-xs text-zinc-500">{entry.email}</div>
+                      )}
                     </div>
-                    <button
-                      type="button"
-                      onClick={async () => {
-                        await api.removeAllowedEmail(activeWorkspace.id, entry.email);
-                        await queryClient.invalidateQueries({
-                          queryKey: ['allowed-emails', activeWorkspace.id],
-                        });
-                      }}
-                      className="text-xs font-semibold text-[#984331] hover:underline"
-                    >
-                      Remove
-                    </button>
+                    {entry.role !== 'owner' && (
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          await api.removeAllowedEmail(activeWorkspace.id, entry.email);
+                          await queryClient.invalidateQueries({
+                            queryKey: ['allowed-emails', activeWorkspace.id],
+                          });
+                        }}
+                        className="text-xs font-semibold text-[#984331] hover:underline"
+                      >
+                        Remove
+                      </button>
+                    )}
                   </div>
-                ))
-              )}
+                );
+              })}
             </div>
           </div>
         </div>
@@ -2268,7 +2329,7 @@ export function App() {
       {notice && (
         <div
           role="status"
-          className="fixed right-4 bottom-4 z-50 max-w-[calc(100%-2rem)] rounded-xl bg-[#2a4737] px-4 py-3 text-sm font-semibold text-white shadow-lg"
+          className="fixed right-4 bottom-4 z-50 max-w-[calc(100%-2rem)] rounded-xl bg-[#111111] px-4 py-3 text-sm font-semibold text-[#F5E600] shadow-lg ring-1 ring-[#F5E600]/30"
         >
           {notice}
         </div>

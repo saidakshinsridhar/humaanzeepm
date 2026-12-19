@@ -465,6 +465,9 @@ export function createDemoBundle(): DemoBundle {
       issues.set(issueId, updated);
       return updated;
     },
+    async delete(issueId: string) {
+      return issues.delete(issueId);
+    },
   };
 
   const commentRepo: CommentRepo = {

@@ -277,6 +277,80 @@ describe('Humanzee PM Core', () => {
     ).rejects.toThrow(ConflictError);
   });
 
+  it('enforces exec vs member permissions for OPS/LGL and cross-member to-dos', async () => {
+    const { workspaceRepo, projectRepo, issueRepo, commentRepo } = makeInMemoryRepos();
+    const execId = '11111111-1111-4111-8111-111111111111';
+    const memberAId = '22222222-2222-4222-8222-222222222222';
+    const memberBId = '33333333-3333-4333-8333-333333333333';
+    const ws = await workspaceRepo.createWithOwner(
+      { name: 'Humanzee Labs', slug: 'humanzee-labs' },
+      execId
+    );
+    // Add memberA and memberB via test monkey-patch on getMemberRole/listMembers
+    const origGetRole = workspaceRepo.getMemberRole.bind(workspaceRepo);
+    const origListMembers = workspaceRepo.listMembers.bind(workspaceRepo);
+    workspaceRepo.getMemberRole = async (wId, uId) => {
+      if (wId === ws.id && (uId === memberAId || uId === memberBId)) return 'member';
+      return origGetRole(wId, uId);
+    };
+    workspaceRepo.listMembers = async (wId) => {
+      const base = await origListMembers(wId);
+      return [
+        ...base,
+        { workspace_id: wId, user_id: memberAId, role: 'member', created_at: '' },
+        { workspace_id: wId, user_id: memberBId, role: 'member', created_at: '' },
+      ];
+    };
+
+    const projectSvc = new ProjectService(projectRepo, workspaceRepo);
+    const { project: dots } = await projectSvc.create(
+      { workspace_id: ws.id, key: 'DOTS', name: 'Dots Core App' },
+      execId
+    );
+    const { project: ops } = await projectSvc.create(
+      { workspace_id: ws.id, key: 'OPS', name: 'Operations & Infra' },
+      execId
+    );
+    const { project: lgl } = await projectSvc.create(
+      { workspace_id: ws.id, key: 'LGL', name: 'Legal & Compliance' },
+      execId
+    );
+
+    // Members do not see OPS or LGL
+    const memberProjects = await projectSvc.listByWorkspace(ws.id, memberAId);
+    expect(memberProjects.map((p) => p.key)).toEqual(['DOTS']);
+
+    const issueSvc = new IssueService(issueRepo, projectRepo, workspaceRepo, commentRepo);
+    const opsIssue = await issueSvc.create(ops.id, { title: 'OPS Secret' }, execId);
+    await issueSvc.create(lgl.id, { title: 'LGL Secret' }, execId);
+    const dotsForB = await issueSvc.create(
+      dots.id,
+      { title: 'Task for B', assignee_id: memberBId },
+      execId
+    );
+
+    // Master board for memberA omits OPS/LGL issues
+    const masterForA = await issueSvc.listByWorkspace(ws.id, memberAId);
+    expect(masterForA.map((i) => i.title)).toEqual(['Task for B']);
+
+    // MemberA cannot view OPS or edit MemberB's assigned task
+    await expect(issueSvc.listByProject(ops.id, memberAId)).rejects.toThrow(ForbiddenError);
+    await expect(
+      issueSvc.update(opsIssue.id, { expectedVersion: 1, title: 'Hack' }, memberAId)
+    ).rejects.toThrow(ForbiddenError);
+    await expect(
+      issueSvc.update(dotsForB.id, { expectedVersion: 1, title: 'Hack B' }, memberAId)
+    ).rejects.toThrow(ForbiddenError);
+
+    // Exec CAN edit MemberB's assigned task
+    const editedByExec = await issueSvc.update(
+      dotsForB.id,
+      { expectedVersion: 1, title: 'Updated by Exec' },
+      execId
+    );
+    expect(editedByExec.title).toBe('Updated by Exec');
+  });
+
   it('rejects non-members and invalid project keys', async () => {
     const { workspaceRepo, projectRepo, issueRepo, commentRepo } = makeInMemoryRepos();
     const ownerId = '11111111-1111-4111-8111-111111111111';

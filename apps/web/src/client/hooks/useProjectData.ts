@@ -74,3 +74,15 @@ export function useUpdateIssueMutation(
     },
   });
 }
+
+export function useDeleteIssueMutation(workspaceId: string | null) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (issueId: string) => api.deleteIssue(issueId),
+    onSuccess: (_res, issueId) => {
+      queryClient.setQueryData<Issue[]>(['workspace-issues', workspaceId], (old = []) =>
+        old.filter((item) => item.id !== issueId)
+      );
+    },
+  });
+}

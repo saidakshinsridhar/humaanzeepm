@@ -86,6 +86,7 @@ export const AllowedEmailSchema = z.object({
   workspace_id: z.string().uuid(),
   email: z.string().email(),
   role: RoleSchema,
+  display_name: z.string().max(120).nullable().optional(),
   created_at: z.string(),
 });
 export type AllowedEmail = z.infer<typeof AllowedEmailSchema>;
@@ -93,6 +94,7 @@ export type AllowedEmail = z.infer<typeof AllowedEmailSchema>;
 export const AddAllowedEmailInputSchema = z.object({
   email: z.string().trim().toLowerCase().email('Valid email required'),
   role: RoleSchema.optional().default('member'),
+  display_name: z.string().trim().max(120).nullable().optional(),
 });
 export type AddAllowedEmailInput = z.infer<typeof AddAllowedEmailInputSchema>;
 

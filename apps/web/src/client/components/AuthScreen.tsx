@@ -1,10 +1,11 @@
 import { useState } from 'react';
 import { supabaseClient } from '../lib/supabase';
+import { HumanzeeWordmarkBanner } from './HumanzeeLogo';
 
 const inputClass =
-  'min-h-11 min-w-0 w-full rounded-lg border border-[#dfe2d9] bg-white px-3 text-sm text-[#232820]';
+  'min-h-11 min-w-0 w-full rounded-lg border border-[#dedcd2] bg-white px-3 text-sm text-[#18181b]';
 const primaryBtn =
-  'inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-lg bg-[#315843] px-4 text-sm font-semibold text-white shadow-[0_2px_3px_#21382a22] hover:bg-[#234332] disabled:bg-[#66786c]';
+  'inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-lg bg-[#111111] px-4 text-sm font-bold text-[#F5E600] shadow-sm hover:bg-[#242424] disabled:bg-zinc-400 disabled:text-zinc-100';
 
 export function AuthScreen() {
   const [mode, setMode] = useState<'password' | 'magic' | 'signup'>('password');
@@ -63,26 +64,20 @@ export function AuthScreen() {
   }
 
   return (
-    <div className="flex min-h-screen items-center justify-center bg-[#f7f7f2] p-4 text-[#232820]">
-      <div className="w-full max-w-[420px] rounded-2xl border border-[#e5e8df] bg-white p-6 shadow-xl">
-        <div className="flex items-center gap-3">
-          <div className="grid size-10 shrink-0 place-items-center rounded-[10px] bg-[#315843] text-white">
-            <svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none">
-              <path d="M2.5 11.8 12 3l9.5 8.8-3.5 3.3-6-5.6-6 5.6-3.5-3.3Z" fill="currentColor" />
-              <path d="M8.1 16.8 12 13l3.9 3.8L12 21l-3.9-4.2Z" fill="currentColor" opacity=".7" />
-            </svg>
-          </div>
-          <div>
-            <h1 className="text-xl font-bold tracking-tight text-[#232820]">
-              Sign in to Humanzee PM
-            </h1>
-            <p className="text-xs font-medium text-[#60675b]">
-              Team workspace · Dots & Humanzee Labs
-            </p>
-          </div>
+    <div className="flex min-h-screen items-center justify-center bg-[#f6f5ef] p-4 text-[#18181b]">
+      <div className="w-full max-w-[430px] rounded-2xl border border-[#e5e3d8] bg-white p-6 shadow-xl">
+        <HumanzeeWordmarkBanner />
+
+        <div className="mt-5">
+          <h1 className="text-xl font-bold tracking-tight text-[#111111]">
+            Humanzee PM
+          </h1>
+          <p className="mt-1 text-xs font-medium text-zinc-600">
+            Authorized Humanzee Labs & Dots team emails only.
+          </p>
         </div>
 
-        <div className="mt-5 flex rounded-[10px] bg-[#f3f4ef] p-1 text-xs font-semibold">
+        <div className="mt-4 flex rounded-[10px] bg-[#f3f2eb] p-1 text-xs font-semibold">
           {(
             [
               ['password', 'Password'],
@@ -99,7 +94,9 @@ export function AuthScreen() {
                 setMessage('');
               }}
               className={`min-h-9 flex-1 rounded-lg px-2 ${
-                mode === id ? 'bg-white text-[#2e553e] shadow-sm' : 'text-[#596158]'
+                mode === id
+                  ? 'bg-[#111111] text-[#F5E600] shadow-sm'
+                  : 'text-zinc-600 hover:text-[#111111]'
               }`}
             >
               {label}
@@ -108,7 +105,7 @@ export function AuthScreen() {
         </div>
 
         <form onSubmit={handleSubmit} className="mt-4 grid gap-4">
-          <label className="grid gap-1.5 text-sm font-semibold text-[#454c42]">
+          <label className="grid gap-1.5 text-sm font-semibold text-zinc-800">
             Email
             <input
               autoFocus
@@ -117,13 +114,13 @@ export function AuthScreen() {
               autoComplete="username"
               value={email}
               onChange={(e) => setEmail(e.target.value)}
-              placeholder="name@company.com"
+              placeholder="name@gmail.com"
               className={inputClass}
             />
           </label>
 
           {mode !== 'magic' && (
-            <label className="grid gap-1.5 text-sm font-semibold text-[#454c42]">
+            <label className="grid gap-1.5 text-sm font-semibold text-zinc-800">
               Password
               <input
                 required
@@ -143,7 +140,10 @@ export function AuthScreen() {
             </p>
           )}
           {message && (
-            <p role="status" className="rounded-lg bg-[#eef4eb] p-3 text-sm text-[#2c523c]">
+            <p
+              role="status"
+              className="rounded-lg border border-[#F5E600] bg-[#fefbe8] p-3 text-sm font-medium text-[#111111]"
+            >
               {message}
             </p>
           )}

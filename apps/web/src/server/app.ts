@@ -186,6 +186,12 @@ export function createApiApp(resolveContainer: (env: Record<string, string | und
     return c.json({ issue });
   });
 
+  app.delete('/issues/:id', async (c) => {
+    const { container, user } = await requireAuth(c);
+    await container.issueService.delete(c.req.param('id'), user.id);
+    return c.json({ ok: true });
+  });
+
   app.get('/issues/:id/comments', async (c) => {
     const { container, user } = await requireAuth(c);
     const comments = await container.issueService.listComments(c.req.param('id'), user.id);

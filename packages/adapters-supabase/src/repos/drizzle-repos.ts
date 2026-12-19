@@ -106,9 +106,15 @@ export class DrizzleWorkspaceRepo implements WorkspaceRepo {
           wm.role,
           wm.created_at,
           u.email,
-          COALESCE(u.raw_user_meta_data->>'full_name', split_part(u.email, '@', 1)) AS display_name
+          COALESCE(
+            ae.display_name,
+            u.raw_user_meta_data->>'full_name',
+            split_part(u.email, '@', 1)
+          ) AS display_name
         FROM workspace_members wm
         LEFT JOIN auth.users u ON u.id = wm.user_id
+        LEFT JOIN workspace_allowed_emails ae
+          ON ae.workspace_id = wm.workspace_id AND lower(ae.email) = lower(u.email)
         WHERE wm.workspace_id = ${workspaceId}::uuid
         ORDER BY wm.created_at ASC
       `);
@@ -176,6 +182,24 @@ export class DrizzleWorkspaceRepo implements WorkspaceRepo {
     }
   }
 
+  async isUserAuthorized(userId: string, email: string): Promise<boolean> {
+    const existing = await this.db
+      .select({ workspace_id: workspaceMembers.workspace_id })
+      .from(workspaceMembers)
+      .where(eq(workspaceMembers.user_id, userId))
+      .limit(1);
+    if (existing.length > 0) return true;
+
+    const normalized = email.trim().toLowerCase();
+    if (!normalized) return false;
+    const allowed = await this.db
+      .select({ email: workspaceAllowedEmails.email })
+      .from(workspaceAllowedEmails)
+      .where(sql`lower(${workspaceAllowedEmails.email}) = ${normalized}`)
+      .limit(1);
+    return allowed.length > 0;
+  }
+
   async listAllowedEmails(workspaceId: string): Promise<AllowedEmail[]> {
     const rows = await this.db
       .select()
@@ -186,6 +210,7 @@ export class DrizzleWorkspaceRepo implements WorkspaceRepo {
       workspace_id: r.workspace_id,
       email: r.email,
       role: r.role as Role,
+      display_name: r.display_name,
       created_at: r.created_at,
     }));
   }
@@ -193,15 +218,24 @@ export class DrizzleWorkspaceRepo implements WorkspaceRepo {
   async addAllowedEmail(
     workspaceId: string,
     email: string,
-    role: Role
+    role: Role,
+    displayName?: string | null
   ): Promise<AllowedEmail> {
     const normalized = email.trim().toLowerCase();
     const [row] = await this.db
       .insert(workspaceAllowedEmails)
-      .values({ workspace_id: workspaceId, email: normalized, role })
+      .values({
+        workspace_id: workspaceId,
+        email: normalized,
+        role,
+        display_name: displayName ?? null,
+      })
       .onConflictDoUpdate({
         target: [workspaceAllowedEmails.workspace_id, workspaceAllowedEmails.email],
-        set: { role },
+        set: {
+          role,
+          ...(displayName !== undefined ? { display_name: displayName } : {}),
+        },
       })
       .returning();
     if (!row) throw new Error('Failed to add allowed email');
@@ -223,6 +257,7 @@ export class DrizzleWorkspaceRepo implements WorkspaceRepo {
       workspace_id: row.workspace_id,
       email: row.email,
       role: row.role as Role,
+      display_name: row.display_name,
       created_at: row.created_at,
     };
   }
@@ -452,6 +487,14 @@ export class DrizzleIssueRepo implements IssueRepo {
       .returning();
 
     return updated ? mapIssueRow(updated) : null;
+  }
+
+  async delete(issueId: string): Promise<boolean> {
+    const deleted = await this.db
+      .delete(issues)
+      .where(eq(issues.id, issueId))
+      .returning({ id: issues.id });
+    return deleted.length > 0;
   }
 }
 

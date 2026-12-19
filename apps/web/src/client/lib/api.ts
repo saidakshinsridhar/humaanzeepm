@@ -75,7 +75,10 @@ export const api = {
     apiFetch<{ allowedEmails: AllowedEmail[] }>(
       `/api/workspaces/${wsId}/allowed-emails`
     ),
-  addAllowedEmail: (wsId: string, body: { email: string; role: Role }) =>
+  addAllowedEmail: (
+    wsId: string,
+    body: { email: string; role: Role; display_name?: string | null }
+  ) =>
     apiFetch<{ allowedEmail: AllowedEmail }>(
       `/api/workspaces/${wsId}/allowed-emails`,
       {
@@ -124,6 +127,10 @@ export const api = {
     apiFetch<{ issue: Issue }>(`/api/issues/${issueId}`, {
       method: 'PATCH',
       body: JSON.stringify(body),
+    }),
+  deleteIssue: (issueId: string) =>
+    apiFetch<{ ok: boolean }>(`/api/issues/${issueId}`, {
+      method: 'DELETE',
     }),
   listComments: (issueId: string) =>
     apiFetch<{ comments: IssueComment[] }>(`/api/issues/${issueId}/comments`),

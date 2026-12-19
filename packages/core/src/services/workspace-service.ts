@@ -6,7 +6,7 @@ import {
   type Workspace,
   type WorkspaceMember,
 } from '../domain/schemas.js';
-import { canManageWorkspace } from '../ports/auth.js';
+import { canManageWorkspace, isExecRole } from '../ports/auth.js';
 import type { WorkspaceRepo } from '../ports/repositories.js';
 
 export class WorkspaceService {
@@ -15,6 +15,14 @@ export class WorkspaceService {
   async syncAllowedUser(userId: string, email: string): Promise<void> {
     if (email && this.workspaceRepo.ensureAllowedEmailMembership) {
       await this.workspaceRepo.ensureAllowedEmailMembership(userId, email);
+    }
+    if (this.workspaceRepo.isUserAuthorized) {
+      const allowed = await this.workspaceRepo.isUserAuthorized(userId, email);
+      if (!allowed) {
+        throw new ForbiddenError(
+          'Your email is not authorized for Humanzee PM. Ask an exec to add your email.'
+        );
+      }
     }
   }
 
@@ -53,8 +61,17 @@ export class WorkspaceService {
   }
 
   async listMembers(workspaceId: string, userId: string): Promise<WorkspaceMember[]> {
-    await this.requireMembership(workspaceId, userId);
-    return this.workspaceRepo.listMembers(workspaceId);
+    const workspace = await this.workspaceRepo.getById(workspaceId);
+    if (!workspace) {
+      throw new NotFoundError('Workspace not found');
+    }
+    const role = await this.workspaceRepo.getMemberRole(workspaceId, userId);
+    if (!role) {
+      throw new ForbiddenError('Not a member of this workspace');
+    }
+    const members = await this.workspaceRepo.listMembers(workspaceId);
+    // Execs see everyone's to-do lists; non-exec members only see their own
+    return isExecRole(role) ? members : members.filter((m) => m.user_id === userId);
   }
 
   async listAllowedEmails(workspaceId: string, userId: string): Promise<AllowedEmail[]> {
@@ -78,7 +95,8 @@ export class WorkspaceService {
     return this.workspaceRepo.addAllowedEmail(
       workspaceId,
       parsed.data.email,
-      parsed.data.role
+      parsed.data.role,
+      parsed.data.display_name
     );
   }
 

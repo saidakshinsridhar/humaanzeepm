@@ -13,7 +13,7 @@
   }
 
   body {
-    color: #232820;
+    color: #18181b;
     background: #fff;
   }
 
@@ -23,12 +23,12 @@
   }
 
   ::selection {
-    background: #dbe9d1;
-    color: #244733;
+    background: #f5e600;
+    color: #111111;
   }
 
   :where(a, button, input, select, textarea, summary, [role='button'], [role='tab']):focus-visible {
-    outline: 2px solid currentColor;
+    outline: 2px solid #111111;
     outline-offset: 2px;
   }
 
@@ -57,14 +57,16 @@
 }
 
 .markdown-body code {
-  background: #e7ebe2;
+  background: #f4f1cf;
   padding: 0.1rem 0.35rem;
   border-radius: 0.25rem;
   font-size: 0.85em;
-  color: #284b36;
+  color: #111111;
 }
 
 .markdown-body a {
-  color: #315843;
+  color: #111111;
+  font-weight: 600;
   text-decoration: underline;
+  text-decoration-color: #d9c800;
 }

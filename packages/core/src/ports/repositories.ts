@@ -20,8 +20,14 @@ export interface WorkspaceRepo {
   listMembers(workspaceId: string): Promise<WorkspaceMember[]>;
   createWithOwner(input: CreateWorkspaceInput, ownerId: string): Promise<Workspace>;
   ensureAllowedEmailMembership?(userId: string, email: string): Promise<void>;
+  isUserAuthorized?(userId: string, email: string): Promise<boolean>;
   listAllowedEmails?(workspaceId: string): Promise<AllowedEmail[]>;
-  addAllowedEmail?(workspaceId: string, email: string, role: Role): Promise<AllowedEmail>;
+  addAllowedEmail?(
+    workspaceId: string,
+    email: string,
+    role: Role,
+    displayName?: string | null
+  ): Promise<AllowedEmail>;
   removeAllowedEmail?(workspaceId: string, email: string): Promise<void>;
 }
 
@@ -54,6 +60,7 @@ export interface IssueRepo {
    * Returns updated issue or null if version did not match (stale).
    */
   updateOptimistic(issueId: string, input: UpdateIssueInput): Promise<Issue | null>;
+  delete?(issueId: string): Promise<boolean>;
 }
 
 export interface CommentRepo {

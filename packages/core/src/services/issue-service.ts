@@ -11,7 +11,12 @@ import {
   type Issue,
   type IssueComment,
 } from '../domain/schemas.js';
-import { canEditWorkspaceContent } from '../ports/auth.js';
+import {
+  canAccessProject,
+  canEditIssueForAssignee,
+  canEditWorkspaceContent,
+  isExecRole,
+} from '../ports/auth.js';
 import type { RealtimePort } from '../ports/realtime.js';
 import type {
   CommentRepo,
@@ -44,6 +49,9 @@ export class IssueService {
     if (!role) {
       throw new ForbiddenError('Not a member of this workspace');
     }
+    if (!canAccessProject(role, project.key)) {
+      throw new ForbiddenError('You do not have access to this project');
+    }
     if (updatedSince && Number.isNaN(Date.parse(updatedSince))) {
       throw new ValidationError('Invalid updated_since timestamp');
     }
@@ -62,7 +70,14 @@ export class IssueService {
     if (updatedSince && Number.isNaN(Date.parse(updatedSince))) {
       throw new ValidationError('Invalid updated_since timestamp');
     }
-    return this.issueRepo.listByWorkspace(workspaceId, updatedSince);
+    const [projects, issues] = await Promise.all([
+      this.projectRepo.listByWorkspace(workspaceId),
+      this.issueRepo.listByWorkspace(workspaceId, updatedSince),
+    ]);
+    const allowedProjectIds = new Set(
+      projects.filter((p) => canAccessProject(role, p.key)).map((p) => p.id)
+    );
+    return issues.filter((i) => allowedProjectIds.has(i.project_id));
   }
 
   async create(projectId: string, rawInput: unknown, userId: string): Promise<Issue> {
@@ -78,6 +93,12 @@ export class IssueService {
     const role = await this.workspaceRepo.getMemberRole(project.workspace_id, userId);
     if (!role || !canEditWorkspaceContent(role)) {
       throw new ForbiddenError('Insufficient permissions to create issues');
+    }
+    if (!canAccessProject(role, project.key)) {
+      throw new ForbiddenError('You do not have access to this project');
+    }
+    if (!isExecRole(role) && parsed.data.assignee_id && parsed.data.assignee_id !== userId) {
+      throw new ForbiddenError('Only execs can assign tasks to other team members');
     }
 
     const states = await this.projectRepo.listStates(projectId);
@@ -136,6 +157,24 @@ export class IssueService {
       throw new ForbiddenError('Insufficient permissions to update issues');
     }
 
+    const project = await this.projectRepo.getById(existing.project_id);
+    if (!project || !canAccessProject(role, project.key)) {
+      throw new ForbiddenError('You do not have access to this project');
+    }
+
+    if (!canEditIssueForAssignee(role, existing.assignee_id, userId)) {
+      throw new ForbiddenError('Only execs can edit another member’s to-do task');
+    }
+
+    if (
+      !isExecRole(role) &&
+      parsed.data.assignee_id !== undefined &&
+      parsed.data.assignee_id !== null &&
+      parsed.data.assignee_id !== userId
+    ) {
+      throw new ForbiddenError('Only execs can assign tasks to other team members');
+    }
+
     if (parsed.data.state_id && parsed.data.state_id !== existing.state_id) {
       const states = await this.projectRepo.listStates(existing.project_id);
       if (!states.some((s) => s.id === parsed.data.state_id)) {
@@ -169,6 +208,21 @@ export class IssueService {
     return updated;
   }
 
+  async delete(issueId: string, userId: string): Promise<void> {
+    const existing = await this.issueRepo.getById(issueId);
+    if (!existing) {
+      throw new NotFoundError('Issue not found');
+    }
+    const role = await this.workspaceRepo.getMemberRole(existing.workspace_id, userId);
+    if (!role || !isExecRole(role)) {
+      throw new ForbiddenError('Only execs can delete tasks');
+    }
+    if (!this.issueRepo.delete) {
+      throw new Error('Delete is not supported by this adapter');
+    }
+    await this.issueRepo.delete(issueId);
+  }
+
   async listComments(issueId: string, userId: string): Promise<IssueComment[]> {
     const issue = await this.issueRepo.getById(issueId);
     if (!issue) {
@@ -177,6 +231,10 @@ export class IssueService {
     const role = await this.workspaceRepo.getMemberRole(issue.workspace_id, userId);
     if (!role) {
       throw new ForbiddenError('Not a member of this workspace');
+    }
+    const project = await this.projectRepo.getById(issue.project_id);
+    if (!project || !canAccessProject(role, project.key)) {
+      throw new ForbiddenError('You do not have access to this project');
     }
     return this.commentRepo.listByIssue(issueId);
   }
@@ -194,6 +252,10 @@ export class IssueService {
     const role = await this.workspaceRepo.getMemberRole(issue.workspace_id, userId);
     if (!role || !canEditWorkspaceContent(role)) {
       throw new ForbiddenError('Insufficient permissions to comment');
+    }
+    const project = await this.projectRepo.getById(issue.project_id);
+    if (!project || !canAccessProject(role, project.key)) {
+      throw new ForbiddenError('You do not have access to this project');
     }
 
     const comment = await this.commentRepo.create(

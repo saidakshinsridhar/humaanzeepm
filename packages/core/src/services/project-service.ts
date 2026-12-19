@@ -5,7 +5,7 @@ import {
   type Project,
   type State,
 } from '../domain/schemas.js';
-import { canManageWorkspace } from '../ports/auth.js';
+import { canAccessProject, canManageWorkspace } from '../ports/auth.js';
 import type { ProjectRepo, WorkspaceRepo } from '../ports/repositories.js';
 import { generateInitialPositions } from '../utils/ordering.js';
 
@@ -20,7 +20,8 @@ export class ProjectService {
     if (!role) {
       throw new ForbiddenError('Not a member of this workspace');
     }
-    return this.projectRepo.listByWorkspace(workspaceId);
+    const projects = await this.projectRepo.listByWorkspace(workspaceId);
+    return projects.filter((p) => canAccessProject(role, p.key));
   }
 
   async getProjectAndStates(
@@ -35,6 +36,9 @@ export class ProjectService {
     if (!role) {
       throw new ForbiddenError('Not a member of this workspace');
     }
+    if (!canAccessProject(role, project.key)) {
+      throw new ForbiddenError('You do not have access to this project');
+    }
     const states = await this.projectRepo.listStates(projectId);
     return { project, states };
   }
@@ -44,7 +48,14 @@ export class ProjectService {
     if (!role) {
       throw new ForbiddenError('Not a member of this workspace');
     }
-    return this.projectRepo.listStatesByWorkspace(workspaceId);
+    const [projects, states] = await Promise.all([
+      this.projectRepo.listByWorkspace(workspaceId),
+      this.projectRepo.listStatesByWorkspace(workspaceId),
+    ]);
+    const allowedProjectIds = new Set(
+      projects.filter((p) => canAccessProject(role, p.key)).map((p) => p.id)
+    );
+    return states.filter((s) => allowedProjectIds.has(s.project_id));
   }
 
   async create(
