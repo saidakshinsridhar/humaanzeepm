@@ -70,8 +70,11 @@ export class WorkspaceService {
       throw new ForbiddenError('Not a member of this workspace');
     }
     const members = await this.workspaceRepo.listMembers(workspaceId);
-    // Execs see everyone's to-do lists; non-exec members only see their own
-    return isExecRole(role) ? members : members.filter((m) => m.user_id === userId);
+    // Execs receive full member details; non-exec members get teammate display names
+    // (with peer emails redacted) so Master Board cards always show assignee names.
+    return isExecRole(role)
+      ? members
+      : members.map((m) => (m.user_id === userId ? m : { ...m, email: undefined }));
   }
 
   async listAllowedEmails(workspaceId: string, userId: string): Promise<AllowedEmail[]> {

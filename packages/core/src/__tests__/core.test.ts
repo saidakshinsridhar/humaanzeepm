@@ -5,6 +5,7 @@ import {
   IssueService,
   ProjectService,
   ValidationError,
+  WorkspaceService,
   computePositionBetween,
   formatIssueKey,
   generateInitialPositions,
@@ -296,11 +297,31 @@ describe('Humanzee PM Core', () => {
     workspaceRepo.listMembers = async (wId) => {
       const base = await origListMembers(wId);
       return [
-        ...base,
-        { workspace_id: wId, user_id: memberAId, role: 'member', created_at: '' },
-        { workspace_id: wId, user_id: memberBId, role: 'member', created_at: '' },
+        ...base.map((m) => ({ ...m, email: 'exec@humanzee.test', display_name: 'Exec' })),
+        {
+          workspace_id: wId,
+          user_id: memberAId,
+          role: 'member',
+          email: 'a@humanzee.test',
+          display_name: 'Member A',
+          created_at: '',
+        },
+        {
+          workspace_id: wId,
+          user_id: memberBId,
+          role: 'member',
+          email: 'b@humanzee.test',
+          display_name: 'Member B',
+          created_at: '',
+        },
       ];
     };
+
+    const wsSvc = new WorkspaceService(workspaceRepo);
+    const visibleForMemberA = await wsSvc.listMembers(ws.id, memberAId);
+    expect(visibleForMemberA.find((m) => m.user_id === execId)?.display_name).toBe('Exec');
+    expect(visibleForMemberA.find((m) => m.user_id === execId)?.email).toBeUndefined();
+    expect(visibleForMemberA.find((m) => m.user_id === memberAId)?.email).toBe('a@humanzee.test');
 
     const projectSvc = new ProjectService(projectRepo, workspaceRepo);
     const { project: dots } = await projectSvc.create(

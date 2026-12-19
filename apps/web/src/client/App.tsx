@@ -347,10 +347,15 @@ function IssueCard({
         </div>
       )}
       <div className="mt-2.5 flex items-center gap-2 border-t border-[#efeee8] pt-2">
-        <Avatar member={assignee} index={assigneeIdx} />
+        <div className="flex min-w-0 items-center gap-1.5">
+          <Avatar member={assignee} index={assigneeIdx} />
+          <span className="truncate text-xs font-medium text-zinc-700">
+            {assignee ? getMemberDisplay(assignee) : 'Unassigned'}
+          </span>
+        </div>
         {issue.due_date && (
           <span
-            className={`ml-auto flex items-center gap-1 text-xs font-semibold whitespace-nowrap ${
+            className={`ml-auto flex shrink-0 items-center gap-1 text-xs font-semibold whitespace-nowrap ${
               overdue ? 'text-[#a7293c]' : 'text-zinc-600'
             }`}
           >
@@ -361,7 +366,7 @@ function IssueCard({
         {commentCount > 0 && (
           <span
             aria-label={`${commentCount} comments`}
-            className={`flex items-center gap-0.5 text-xs font-semibold text-zinc-600 ${
+            className={`flex shrink-0 items-center gap-0.5 text-xs font-semibold text-zinc-600 ${
               !issue.due_date ? 'ml-auto' : ''
             }`}
           >
@@ -534,11 +539,19 @@ export function App() {
     }
   }, [projects, selectedProjectId]);
 
+  const sidebarMembers = useMemo(
+    () => (isExec ? members : members.filter((m) => m.user_id === currentUserId)),
+    [isExec, members, currentUserId]
+  );
+
   useEffect(() => {
-    if (members.length > 0 && !members.some((m) => m.user_id === selectedMemberId)) {
-      setSelectedMemberId(members[0]!.user_id);
+    if (
+      sidebarMembers.length > 0 &&
+      !sidebarMembers.some((m) => m.user_id === selectedMemberId)
+    ) {
+      setSelectedMemberId(sidebarMembers[0]!.user_id);
     }
-  }, [members, selectedMemberId]);
+  }, [sidebarMembers, selectedMemberId]);
 
   const createIssueMutation = useCreateIssueMutation(activeWorkspace?.id ?? null);
   const deleteIssueMutation = useDeleteIssueMutation(activeWorkspace?.id ?? null);
@@ -1244,29 +1257,32 @@ export function App() {
             <p className="px-2.5 pb-1.5 text-xs font-bold tracking-[.11em] text-zinc-500 uppercase">
               {isExec ? 'Team to-dos' : 'My to-dos'}
             </p>
-            {members.map((m, idx) => (
-              <button
-                key={m.user_id}
-                aria-current={
-                  scope === 'member' && selectedMemberId === m.user_id ? 'page' : undefined
-                }
-                onClick={() => navigate('member', undefined, m.user_id)}
-                className={navRow(scope === 'member' && selectedMemberId === m.user_id)}
-              >
-                <Avatar member={m} index={idx} />
-                <span className="truncate">
-                  {isExec ? getMemberDisplay(m) : 'My to-do list'}
-                </span>
-                <span className="ml-auto text-xs font-semibold tabular-nums text-zinc-600">
-                  {
-                    issues.filter(
-                      (item) =>
-                        item.assignee_id === m.user_id && getStatusName(item) !== 'Done'
-                    ).length
+            {sidebarMembers.map((m) => {
+              const idx = memberIndexById.get(m.user_id) ?? 0;
+              return (
+                <button
+                  key={m.user_id}
+                  aria-current={
+                    scope === 'member' && selectedMemberId === m.user_id ? 'page' : undefined
                   }
-                </span>
-              </button>
-            ))}
+                  onClick={() => navigate('member', undefined, m.user_id)}
+                  className={navRow(scope === 'member' && selectedMemberId === m.user_id)}
+                >
+                  <Avatar member={m} index={idx} />
+                  <span className="truncate">
+                    {isExec ? getMemberDisplay(m) : 'My to-do list'}
+                  </span>
+                  <span className="ml-auto text-xs font-semibold tabular-nums text-zinc-600">
+                    {
+                      issues.filter(
+                        (item) =>
+                          item.assignee_id === m.user_id && getStatusName(item) !== 'Done'
+                      ).length
+                    }
+                  </span>
+                </button>
+              );
+            })}
           </div>
 
           <div className="mt-5 border-t border-[#e5e3d8] pt-4">
@@ -1605,7 +1621,7 @@ export function App() {
                   ))}
                 </select>
               </Field>
-              {scope !== 'member' && isExec && (
+              {scope !== 'member' && (
                 <Field label="Assignee">
                   <select
                     className={inputClass}
@@ -1822,11 +1838,16 @@ export function App() {
                     <span>
                       <PriorityBadge value={item.priority} />
                     </span>
-                    <span className="flex items-center gap-1.5 text-zinc-700">
+                    <span className="flex min-w-0 items-center gap-2 text-zinc-700">
                       {scope === 'member' ? (
-                        proj?.name ?? '—'
+                        <span className="truncate">{proj?.name ?? '—'}</span>
                       ) : (
-                        <Avatar member={assignee} index={assigneeIdx} />
+                        <>
+                          <Avatar member={assignee} index={assigneeIdx} />
+                          <span className="truncate font-medium text-[#18181b]">
+                            {assignee ? getMemberDisplay(assignee) : 'Unassigned'}
+                          </span>
+                        </>
                       )}
                     </span>
                     <span className="text-zinc-600">
