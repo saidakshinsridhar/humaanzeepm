@@ -381,6 +381,15 @@ export function createDemoBundle(): DemoBundle {
         a.position < b.position ? -1 : 1
       );
     },
+    async listStatesByWorkspace(wsId) {
+      const wsProjIds = new Set(
+        [...projects.values()].filter((p) => p.workspace_id === wsId).map((p) => p.id)
+      );
+      return [...statesByProject.entries()]
+        .filter(([pid]) => wsProjIds.has(pid))
+        .flatMap(([, list]) => list)
+        .sort((a, b) => (a.position < b.position ? -1 : 1));
+    },
   };
 
   const issueRepo: IssueRepo = {
@@ -391,6 +400,17 @@ export function createDemoBundle(): DemoBundle {
           if (updatedSince && i.updated_at <= updatedSince) return false;
           return true;
         })
+        .map((i) => ({ ...i, comment_count: commentsByIssue.get(i.id)?.length ?? 0 }))
+        .sort((a, b) => (a.position < b.position ? -1 : a.position > b.position ? 1 : a.seq_id - b.seq_id));
+    },
+    async listByWorkspace(wsId, updatedSince) {
+      return [...issues.values()]
+        .filter((i) => {
+          if (i.workspace_id !== wsId) return false;
+          if (updatedSince && i.updated_at <= updatedSince) return false;
+          return true;
+        })
+        .map((i) => ({ ...i, comment_count: commentsByIssue.get(i.id)?.length ?? 0 }))
         .sort((a, b) => (a.position < b.position ? -1 : a.position > b.position ? 1 : a.seq_id - b.seq_id));
     },
     async getById(issueId) {

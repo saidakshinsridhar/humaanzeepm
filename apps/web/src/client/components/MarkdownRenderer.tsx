@@ -12,11 +12,11 @@ interface MarkdownRendererProps {
  */
 export function MarkdownRenderer({ content, className = '' }: MarkdownRendererProps) {
   if (!content.trim()) {
-    return <p className="text-sm italic text-zinc-500">No description provided.</p>;
+    return <p className="text-sm italic text-[#656c60]">No description provided.</p>;
   }
 
   return (
-    <div className={`markdown-body text-sm text-zinc-300 ${className}`}>
+    <div className={`markdown-body text-sm text-[#232820] ${className}`}>
       <ReactMarkdown remarkPlugins={[remarkGfm]} rehypePlugins={[rehypeSanitize]}>
         {content}
       </ReactMarkdown>

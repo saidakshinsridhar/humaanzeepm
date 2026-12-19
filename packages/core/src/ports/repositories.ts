@@ -1,4 +1,5 @@
 import type {
+  AllowedEmail,
   CreateIssueInput,
   CreateProjectInput,
   CreateWorkspaceInput,
@@ -18,6 +19,10 @@ export interface WorkspaceRepo {
   getMemberRole(workspaceId: string, userId: string): Promise<Role | null>;
   listMembers(workspaceId: string): Promise<WorkspaceMember[]>;
   createWithOwner(input: CreateWorkspaceInput, ownerId: string): Promise<Workspace>;
+  ensureAllowedEmailMembership?(userId: string, email: string): Promise<void>;
+  listAllowedEmails?(workspaceId: string): Promise<AllowedEmail[]>;
+  addAllowedEmail?(workspaceId: string, email: string, role: Role): Promise<AllowedEmail>;
+  removeAllowedEmail?(workspaceId: string, email: string): Promise<void>;
 }
 
 export interface ProjectRepo {
@@ -28,6 +33,7 @@ export interface ProjectRepo {
     states: Array<Omit<State, 'id' | 'project_id'>>
   ): Promise<{ project: Project; states: State[] }>;
   listStates(projectId: string): Promise<State[]>;
+  listStatesByWorkspace(workspaceId: string): Promise<State[]>;
 }
 
 export interface AtomicCreateIssueParams extends CreateIssueInput {
@@ -39,6 +45,7 @@ export interface AtomicCreateIssueParams extends CreateIssueInput {
 
 export interface IssueRepo {
   listByProject(projectId: string, updatedSince?: string): Promise<Issue[]>;
+  listByWorkspace(workspaceId: string, updatedSince?: string): Promise<Issue[]>;
   getById(issueId: string): Promise<Issue | null>;
   getLastPositionInState(projectId: string, stateId: string): Promise<string | null>;
   createAtomic(params: AtomicCreateIssueParams): Promise<Issue>;

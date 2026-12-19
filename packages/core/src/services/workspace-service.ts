@@ -1,13 +1,22 @@
 import { ForbiddenError, NotFoundError, ValidationError } from '../domain/errors.js';
 import {
+  AddAllowedEmailInputSchema,
   CreateWorkspaceInputSchema,
+  type AllowedEmail,
   type Workspace,
   type WorkspaceMember,
 } from '../domain/schemas.js';
+import { canManageWorkspace } from '../ports/auth.js';
 import type { WorkspaceRepo } from '../ports/repositories.js';
 
 export class WorkspaceService {
   constructor(private readonly workspaceRepo: WorkspaceRepo) {}
+
+  async syncAllowedUser(userId: string, email: string): Promise<void> {
+    if (email && this.workspaceRepo.ensureAllowedEmailMembership) {
+      await this.workspaceRepo.ensureAllowedEmailMembership(userId, email);
+    }
+  }
 
   async listForUser(userId: string): Promise<Workspace[]> {
     return this.workspaceRepo.listForUser(userId);
@@ -32,8 +41,53 @@ export class WorkspaceService {
     }
   }
 
+  async requireAdmin(workspaceId: string, userId: string): Promise<void> {
+    const workspace = await this.workspaceRepo.getById(workspaceId);
+    if (!workspace) {
+      throw new NotFoundError('Workspace not found');
+    }
+    const role = await this.workspaceRepo.getMemberRole(workspaceId, userId);
+    if (!role || !canManageWorkspace(role)) {
+      throw new ForbiddenError('Only workspace owners or admins can manage access');
+    }
+  }
+
   async listMembers(workspaceId: string, userId: string): Promise<WorkspaceMember[]> {
     await this.requireMembership(workspaceId, userId);
     return this.workspaceRepo.listMembers(workspaceId);
+  }
+
+  async listAllowedEmails(workspaceId: string, userId: string): Promise<AllowedEmail[]> {
+    await this.requireAdmin(workspaceId, userId);
+    return this.workspaceRepo.listAllowedEmails?.(workspaceId) ?? [];
+  }
+
+  async addAllowedEmail(
+    workspaceId: string,
+    rawInput: unknown,
+    userId: string
+  ): Promise<AllowedEmail> {
+    await this.requireAdmin(workspaceId, userId);
+    const parsed = AddAllowedEmailInputSchema.safeParse(rawInput);
+    if (!parsed.success) {
+      throw new ValidationError('Invalid email payload', parsed.error.flatten());
+    }
+    if (!this.workspaceRepo.addAllowedEmail) {
+      throw new Error('Allowed email management is not supported by this adapter');
+    }
+    return this.workspaceRepo.addAllowedEmail(
+      workspaceId,
+      parsed.data.email,
+      parsed.data.role
+    );
+  }
+
+  async removeAllowedEmail(
+    workspaceId: string,
+    email: string,
+    userId: string
+  ): Promise<void> {
+    await this.requireAdmin(workspaceId, userId);
+    await this.workspaceRepo.removeAllowedEmail?.(workspaceId, email.toLowerCase());
   }
 }

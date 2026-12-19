@@ -104,12 +104,27 @@ function makeInMemoryRepos() {
     async listStates(projectId) {
       return states.get(projectId) ?? [];
     },
+    async listStatesByWorkspace(wsId) {
+      const wsProjectIds = new Set(
+        [...projects.values()].filter((p) => p.workspace_id === wsId).map((p) => p.id)
+      );
+      return [...states.entries()]
+        .filter(([pid]) => wsProjectIds.has(pid))
+        .flatMap(([, list]) => list);
+    },
   };
 
   const issueRepo: IssueRepo = {
     async listByProject(projectId, updatedSince) {
       return [...issues.values()].filter((i) => {
         if (i.project_id !== projectId) return false;
+        if (updatedSince && i.updated_at < updatedSince) return false;
+        return true;
+      });
+    },
+    async listByWorkspace(wsId, updatedSince) {
+      return [...issues.values()].filter((i) => {
+        if (i.workspace_id !== wsId) return false;
         if (updatedSince && i.updated_at < updatedSince) return false;
         return true;
       });

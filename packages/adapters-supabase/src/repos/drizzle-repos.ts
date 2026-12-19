@@ -1,5 +1,6 @@
 import { and, asc, desc, eq, gt, sql } from 'drizzle-orm';
 import type {
+  AllowedEmail,
   AtomicCreateIssueParams,
   CommentRepo,
   CreateProjectInput,
@@ -25,11 +26,15 @@ import {
   issues,
   projects,
   states,
+  workspaceAllowedEmails,
   workspaceMembers,
   workspaces,
 } from '../db/schema.js';
 
-function mapIssueRow(row: typeof issues.$inferSelect): Issue {
+function mapIssueRow(
+  row: typeof issues.$inferSelect,
+  commentCount?: number
+): Issue {
   return {
     id: row.id,
     project_id: row.project_id,
@@ -49,6 +54,7 @@ function mapIssueRow(row: typeof issues.$inferSelect): Issue {
     created_by: row.created_by,
     created_at: row.created_at,
     updated_at: row.updated_at,
+    ...(commentCount !== undefined ? { comment_count: commentCount } : {}),
   };
 }
 
@@ -148,6 +154,89 @@ export class DrizzleWorkspaceRepo implements WorkspaceRepo {
       return ws;
     });
   }
+
+  async ensureAllowedEmailMembership(userId: string, email: string): Promise<void> {
+    const normalized = email.trim().toLowerCase();
+    if (!normalized) return;
+
+    const allowed = await this.db
+      .select()
+      .from(workspaceAllowedEmails)
+      .where(sql`lower(${workspaceAllowedEmails.email}) = ${normalized}`);
+
+    for (const entry of allowed) {
+      await this.db
+        .insert(workspaceMembers)
+        .values({
+          workspace_id: entry.workspace_id,
+          user_id: userId,
+          role: entry.role,
+        })
+        .onConflictDoNothing();
+    }
+  }
+
+  async listAllowedEmails(workspaceId: string): Promise<AllowedEmail[]> {
+    const rows = await this.db
+      .select()
+      .from(workspaceAllowedEmails)
+      .where(eq(workspaceAllowedEmails.workspace_id, workspaceId))
+      .orderBy(asc(workspaceAllowedEmails.created_at));
+    return rows.map((r) => ({
+      workspace_id: r.workspace_id,
+      email: r.email,
+      role: r.role as Role,
+      created_at: r.created_at,
+    }));
+  }
+
+  async addAllowedEmail(
+    workspaceId: string,
+    email: string,
+    role: Role
+  ): Promise<AllowedEmail> {
+    const normalized = email.trim().toLowerCase();
+    const [row] = await this.db
+      .insert(workspaceAllowedEmails)
+      .values({ workspace_id: workspaceId, email: normalized, role })
+      .onConflictDoUpdate({
+        target: [workspaceAllowedEmails.workspace_id, workspaceAllowedEmails.email],
+        set: { role },
+      })
+      .returning();
+    if (!row) throw new Error('Failed to add allowed email');
+
+    // If user already exists in auth.users, grant immediate membership too
+    try {
+      await this.db.execute(sql`
+        INSERT INTO workspace_members (workspace_id, user_id, role)
+        SELECT ${workspaceId}::uuid, u.id, ${role}::text
+        FROM auth.users u
+        WHERE lower(u.email) = ${normalized}
+        ON CONFLICT (workspace_id, user_id) DO UPDATE SET role = EXCLUDED.role
+      `);
+    } catch {
+      // Ignore if auth.users is unavailable
+    }
+
+    return {
+      workspace_id: row.workspace_id,
+      email: row.email,
+      role: row.role as Role,
+      created_at: row.created_at,
+    };
+  }
+
+  async removeAllowedEmail(workspaceId: string, email: string): Promise<void> {
+    await this.db
+      .delete(workspaceAllowedEmails)
+      .where(
+        and(
+          eq(workspaceAllowedEmails.workspace_id, workspaceId),
+          sql`lower(${workspaceAllowedEmails.email}) = ${email.trim().toLowerCase()}`
+        )
+      );
+  }
 }
 
 export class DrizzleProjectRepo implements ProjectRepo {
@@ -219,6 +308,19 @@ export class DrizzleProjectRepo implements ProjectRepo {
       category: s.category as StateCategory,
     }));
   }
+
+  async listStatesByWorkspace(workspaceId: string): Promise<State[]> {
+    const rows = await this.db
+      .select({ state: states })
+      .from(states)
+      .innerJoin(projects, eq(states.project_id, projects.id))
+      .where(eq(projects.workspace_id, workspaceId))
+      .orderBy(asc(states.position));
+    return rows.map((r) => ({
+      ...r.state,
+      category: r.state.category as StateCategory,
+    }));
+  }
 }
 
 export class DrizzleIssueRepo implements IssueRepo {
@@ -230,11 +332,30 @@ export class DrizzleIssueRepo implements IssueRepo {
       : eq(issues.project_id, projectId);
 
     const rows = await this.db
-      .select()
+      .select({
+        issue: issues,
+        commentCount: sql<number>`(SELECT count(*)::int FROM issue_comments c WHERE c.issue_id = ${issues.id})`,
+      })
       .from(issues)
       .where(condition)
       .orderBy(asc(issues.position), asc(issues.seq_id));
-    return rows.map(mapIssueRow);
+    return rows.map((r) => mapIssueRow(r.issue, Number(r.commentCount ?? 0)));
+  }
+
+  async listByWorkspace(workspaceId: string, updatedSince?: string): Promise<Issue[]> {
+    const condition = updatedSince
+      ? and(eq(issues.workspace_id, workspaceId), gt(issues.updated_at, updatedSince))
+      : eq(issues.workspace_id, workspaceId);
+
+    const rows = await this.db
+      .select({
+        issue: issues,
+        commentCount: sql<number>`(SELECT count(*)::int FROM issue_comments c WHERE c.issue_id = ${issues.id})`,
+      })
+      .from(issues)
+      .where(condition)
+      .orderBy(asc(issues.position), asc(issues.seq_id));
+    return rows.map((r) => mapIssueRow(r.issue, Number(r.commentCount ?? 0)));
   }
 
   async getById(issueId: string): Promise<Issue | null> {

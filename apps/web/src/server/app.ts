@@ -56,11 +56,13 @@ export function createApiApp(resolveContainer: (env: Record<string, string | und
 
   app.get('/me', async (c) => {
     const { container, user } = await requireAuth(c);
+    await container.workspaceService.syncAllowedUser(user.id, user.email);
     return c.json({ user, adapter: container.mode });
   });
 
   app.get('/workspaces', async (c) => {
     const { container, user } = await requireAuth(c);
+    await container.workspaceService.syncAllowedUser(user.id, user.email);
     const workspaces = await container.workspaceService.listForUser(user.id);
     return c.json({ workspaces });
   });
@@ -76,6 +78,59 @@ export function createApiApp(resolveContainer: (env: Record<string, string | und
     const { container, user } = await requireAuth(c);
     const members = await container.workspaceService.listMembers(c.req.param('id'), user.id);
     return c.json({ members });
+  });
+
+  app.get('/workspaces/:id/allowed-emails', async (c) => {
+    const { container, user } = await requireAuth(c);
+    const allowedEmails = await container.workspaceService.listAllowedEmails(
+      c.req.param('id'),
+      user.id
+    );
+    return c.json({ allowedEmails });
+  });
+
+  app.post('/workspaces/:id/allowed-emails', async (c) => {
+    const { container, user } = await requireAuth(c);
+    const body = await c.req.json();
+    const allowedEmail = await container.workspaceService.addAllowedEmail(
+      c.req.param('id'),
+      body,
+      user.id
+    );
+    return c.json({ allowedEmail }, 201);
+  });
+
+  app.delete('/workspaces/:id/allowed-emails/:email', async (c) => {
+    const { container, user } = await requireAuth(c);
+    await container.workspaceService.removeAllowedEmail(
+      c.req.param('id'),
+      decodeURIComponent(c.req.param('email')),
+      user.id
+    );
+    return c.json({ ok: true });
+  });
+
+  app.get('/workspaces/:id/states', async (c) => {
+    const { container, user } = await requireAuth(c);
+    const states = await container.projectService.listWorkspaceStates(
+      c.req.param('id'),
+      user.id
+    );
+    return c.json({ states });
+  });
+
+  app.get('/workspaces/:id/issues', async (c) => {
+    const { container, user } = await requireAuth(c);
+    const updatedSince = c.req.query('updated_since');
+    const issues = await container.issueService.listByWorkspace(
+      c.req.param('id'),
+      user.id,
+      updatedSince
+    );
+    return c.json({
+      issues,
+      syncedAt: new Date().toISOString(),
+    });
   });
 
   app.get('/workspaces/:id/projects', async (c) => {

@@ -9,30 +9,32 @@ const TAB_HIDDEN_DISCONNECT_MS = 60_000;
 export type RealtimeStatus = 'connecting' | 'connected' | 'paused';
 
 /**
- * Enforces PRD Realtime Guardrails:
- * 1. Opens at most 1 channel per active project (`project:<id>`).
- * 2. Unsubscribes if tab is hidden > 60s to stay below 200 concurrent connections.
- * 3. Fetches delta updates (`?updated_since=`) on window.focus & reconnect.
+ * Single-channel-per-workspace Realtime subscription (`workspace:<id>`),
+ * keeping concurrent connections strictly <= 1 per active tab.
+ * Unsubscribes after tab is hidden > 60s and catches up with `?updated_since=` on focus/reconnect.
  */
-export function useRealtimeSync(projectId: string | null) {
+export function useRealtimeSync(workspaceId: string | null) {
   const queryClient = useQueryClient();
   const lastSyncRef = useRef<string>(new Date().toISOString());
   const hideTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [status, setStatus] = useState<RealtimeStatus>('connecting');
 
   useEffect(() => {
-    if (!projectId || !supabaseClient) return;
+    if (!workspaceId || !supabaseClient) return;
     lastSyncRef.current = new Date().toISOString();
     setStatus('connecting');
 
     const mergeDeltaIssues = (incoming: Issue[]) => {
       if (incoming.length === 0) return;
-      queryClient.setQueryData<Issue[]>(['issues', projectId], (prev = []) => {
+      queryClient.setQueryData<Issue[]>(['workspace-issues', workspaceId], (prev = []) => {
         const map = new Map(prev.map((i) => [i.id, i]));
         for (const item of incoming) {
           const existing = map.get(item.id);
           if (!existing || item.version >= existing.version) {
-            map.set(item.id, item);
+            map.set(item.id, {
+              ...item,
+              comment_count: item.comment_count ?? existing?.comment_count ?? 0,
+            });
           }
         }
         return [...map.values()].sort((a, b) =>
@@ -43,7 +45,7 @@ export function useRealtimeSync(projectId: string | null) {
 
     const runDeltaSync = async () => {
       try {
-        const res = await api.listIssues(projectId, lastSyncRef.current);
+        const res = await api.listWorkspaceIssues(workspaceId, lastSyncRef.current);
         lastSyncRef.current = res.syncedAt;
         mergeDeltaIssues(res.issues);
       } catch {
@@ -58,14 +60,14 @@ export function useRealtimeSync(projectId: string | null) {
       if (!supabaseClient || activeChannel) return;
 
       activeChannel = supabaseClient
-        .channel(`project:${projectId}`)
+        .channel(`workspace:${workspaceId}`)
         .on(
           'postgres_changes',
           {
             event: '*',
             schema: 'public',
             table: 'issues',
-            filter: `project_id=eq.${projectId}`,
+            filter: `workspace_id=eq.${workspaceId}`,
           },
           (payload) => {
             if (payload.new && typeof payload.new === 'object' && 'id' in payload.new) {
@@ -122,7 +124,7 @@ export function useRealtimeSync(projectId: string | null) {
       window.removeEventListener('focus', handleFocus);
       unsubscribe();
     };
-  }, [projectId, queryClient]);
+  }, [workspaceId, queryClient]);
 
   return { status };
 }

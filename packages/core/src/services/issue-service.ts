@@ -50,6 +50,21 @@ export class IssueService {
     return this.issueRepo.listByProject(projectId, updatedSince);
   }
 
+  async listByWorkspace(
+    workspaceId: string,
+    userId: string,
+    updatedSince?: string
+  ): Promise<Issue[]> {
+    const role = await this.workspaceRepo.getMemberRole(workspaceId, userId);
+    if (!role) {
+      throw new ForbiddenError('Not a member of this workspace');
+    }
+    if (updatedSince && Number.isNaN(Date.parse(updatedSince))) {
+      throw new ValidationError('Invalid updated_since timestamp');
+    }
+    return this.issueRepo.listByWorkspace(workspaceId, updatedSince);
+  }
+
   async create(projectId: string, rawInput: unknown, userId: string): Promise<Issue> {
     const parsed = CreateIssueInputSchema.safeParse(rawInput);
     if (!parsed.success) {

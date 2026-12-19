@@ -78,8 +78,23 @@ export const IssueSchema = z.object({
   created_by: z.string().uuid(),
   created_at: z.string(),
   updated_at: z.string(),
+  comment_count: z.number().int().nonnegative().optional(),
 });
 export type Issue = z.infer<typeof IssueSchema>;
+
+export const AllowedEmailSchema = z.object({
+  workspace_id: z.string().uuid(),
+  email: z.string().email(),
+  role: RoleSchema,
+  created_at: z.string(),
+});
+export type AllowedEmail = z.infer<typeof AllowedEmailSchema>;
+
+export const AddAllowedEmailInputSchema = z.object({
+  email: z.string().trim().toLowerCase().email('Valid email required'),
+  role: RoleSchema.optional().default('member'),
+});
+export type AddAllowedEmailInput = z.infer<typeof AddAllowedEmailInputSchema>;
 
 export const IssueCommentSchema = z.object({
   id: z.string().uuid(),

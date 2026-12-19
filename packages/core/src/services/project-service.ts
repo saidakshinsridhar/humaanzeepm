@@ -39,6 +39,14 @@ export class ProjectService {
     return { project, states };
   }
 
+  async listWorkspaceStates(workspaceId: string, userId: string): Promise<State[]> {
+    const role = await this.workspaceRepo.getMemberRole(workspaceId, userId);
+    if (!role) {
+      throw new ForbiddenError('Not a member of this workspace');
+    }
+    return this.projectRepo.listStatesByWorkspace(workspaceId);
+  }
+
   async create(
     rawInput: unknown,
     userId: string

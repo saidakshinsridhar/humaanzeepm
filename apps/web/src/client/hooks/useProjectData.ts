@@ -2,33 +2,33 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { CreateIssueInput, Issue, UpdateIssueInput } from '@humanzee/core';
 import { ApiError, api } from '../lib/api';
 
-export function useProjectIssues(projectId: string | null) {
+export function useWorkspaceIssues(workspaceId: string | null) {
   return useQuery({
-    queryKey: ['issues', projectId],
-    enabled: Boolean(projectId),
+    queryKey: ['workspace-issues', workspaceId],
+    enabled: Boolean(workspaceId),
     queryFn: async () => {
-      const res = await api.listIssues(projectId!);
+      const res = await api.listWorkspaceIssues(workspaceId!);
       return res.issues;
     },
   });
 }
 
-export function useCreateIssueMutation(projectId: string | null) {
+export function useCreateIssueMutation(workspaceId: string | null) {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: (input: CreateIssueInput) => api.createIssue(projectId!, input),
+    mutationFn: ({ projectId, input }: { projectId: string; input: CreateIssueInput }) =>
+      api.createIssue(projectId, input),
     onSuccess: ({ issue }) => {
-      queryClient.setQueryData<Issue[]>(['issues', projectId], (prev = []) => {
+      queryClient.setQueryData<Issue[]>(['workspace-issues', workspaceId], (prev = []) => {
         if (prev.some((i) => i.id === issue.id)) return prev;
-        return [...prev, issue];
+        return [...prev, { ...issue, comment_count: 0 }];
       });
-      void queryClient.invalidateQueries({ queryKey: ['project', projectId] });
     },
   });
 }
 
 export function useUpdateIssueMutation(
-  projectId: string | null,
+  workspaceId: string | null,
   onConflict?: (err: ApiError, issueId: string) => void
 ) {
   const queryClient = useQueryClient();
@@ -37,10 +37,10 @@ export function useUpdateIssueMutation(
       api.updateIssue(issueId, input),
     // <16ms optimistic UI update
     onMutate: async ({ issueId, input }) => {
-      await queryClient.cancelQueries({ queryKey: ['issues', projectId] });
-      const previous = queryClient.getQueryData<Issue[]>(['issues', projectId]);
+      await queryClient.cancelQueries({ queryKey: ['workspace-issues', workspaceId] });
+      const previous = queryClient.getQueryData<Issue[]>(['workspace-issues', workspaceId]);
 
-      queryClient.setQueryData<Issue[]>(['issues', projectId], (old = []) =>
+      queryClient.setQueryData<Issue[]>(['workspace-issues', workspaceId], (old = []) =>
         old.map((item) => {
           if (item.id !== issueId) return item;
           const { expectedVersion: _, ...patch } = input;
@@ -56,16 +56,20 @@ export function useUpdateIssueMutation(
     },
     onError: (err, { issueId }, context) => {
       if (context?.previous) {
-        queryClient.setQueryData(['issues', projectId], context.previous);
+        queryClient.setQueryData(['workspace-issues', workspaceId], context.previous);
       }
       if (err instanceof ApiError && err.status === 409) {
         onConflict?.(err, issueId);
-        void queryClient.invalidateQueries({ queryKey: ['issues', projectId] });
+        void queryClient.invalidateQueries({ queryKey: ['workspace-issues', workspaceId] });
       }
     },
     onSuccess: ({ issue }) => {
-      queryClient.setQueryData<Issue[]>(['issues', projectId], (old = []) =>
-        old.map((item) => (item.id === issue.id ? issue : item))
+      queryClient.setQueryData<Issue[]>(['workspace-issues', workspaceId], (old = []) =>
+        old.map((item) =>
+          item.id === issue.id
+            ? { ...issue, comment_count: item.comment_count ?? issue.comment_count ?? 0 }
+            : item
+        )
       );
     },
   });

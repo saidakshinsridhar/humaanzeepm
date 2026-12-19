@@ -35,6 +35,21 @@ export const workspaceMembers = pgTable(
   (table) => [primaryKey({ columns: [table.workspace_id, table.user_id] })]
 );
 
+export const workspaceAllowedEmails = pgTable(
+  'workspace_allowed_emails',
+  {
+    workspace_id: uuid('workspace_id')
+      .notNull()
+      .references(() => workspaces.id, { onDelete: 'cascade' }),
+    email: text('email').notNull(),
+    role: text('role').notNull().default('member'),
+    created_at: timestamp('created_at', { withTimezone: true, mode: 'string' })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [primaryKey({ columns: [table.workspace_id, table.email] })]
+);
+
 export const projects = pgTable(
   'projects',
   {

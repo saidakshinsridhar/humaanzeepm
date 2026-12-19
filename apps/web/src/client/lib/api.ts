@@ -1,9 +1,11 @@
 import type {
+  AllowedEmail,
   AuthUser,
   CreateIssueInput,
   Issue,
   IssueComment,
   Project,
+  Role,
   State,
   UpdateIssueInput,
   Workspace,
@@ -69,6 +71,23 @@ export const api = {
     }),
   listMembers: (wsId: string) =>
     apiFetch<{ members: WorkspaceMember[] }>(`/api/workspaces/${wsId}/members`),
+  listAllowedEmails: (wsId: string) =>
+    apiFetch<{ allowedEmails: AllowedEmail[] }>(
+      `/api/workspaces/${wsId}/allowed-emails`
+    ),
+  addAllowedEmail: (wsId: string, body: { email: string; role: Role }) =>
+    apiFetch<{ allowedEmail: AllowedEmail }>(
+      `/api/workspaces/${wsId}/allowed-emails`,
+      {
+        method: 'POST',
+        body: JSON.stringify(body),
+      }
+    ),
+  removeAllowedEmail: (wsId: string, email: string) =>
+    apiFetch<{ ok: boolean }>(
+      `/api/workspaces/${wsId}/allowed-emails/${encodeURIComponent(email)}`,
+      { method: 'DELETE' }
+    ),
   listProjects: (wsId: string) =>
     apiFetch<{ projects: Project[] }>(`/api/workspaces/${wsId}/projects`),
   createProject: (wsId: string, body: { key: string; name: string }) =>
@@ -76,6 +95,16 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(body),
     }),
+  listWorkspaceStates: (wsId: string) =>
+    apiFetch<{ states: State[] }>(`/api/workspaces/${wsId}/states`),
+  listWorkspaceIssues: (wsId: string, updatedSince?: string) => {
+    const qs = updatedSince
+      ? `?updated_since=${encodeURIComponent(updatedSince)}`
+      : '';
+    return apiFetch<{ issues: Issue[]; syncedAt: string }>(
+      `/api/workspaces/${wsId}/issues${qs}`
+    );
+  },
   getProject: (projectId: string) =>
     apiFetch<{ project: Project; states: State[] }>(`/api/projects/${projectId}`),
   listIssues: (projectId: string, updatedSince?: string) => {
